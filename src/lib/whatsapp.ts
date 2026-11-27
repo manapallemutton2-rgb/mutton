@@ -1,4 +1,4 @@
-export type WhatsAppOrderItem = {
+﻿export type WhatsAppOrderItem = {
   product_name: string;
   unit: string;
   price: number;
@@ -16,7 +16,7 @@ export type WhatsAppOrder = {
   packing_note?: string | null;
 };
 
-/** Shop number – override with VITE_SHOP_WHATSAPP_NUMBER (digits only, with country code). */
+/** Shop number â€“ override with VITE_SHOP_WHATSAPP_NUMBER (digits only, with country code). */
 export const SHOP_WHATSAPP_NUMBER =
   (import.meta as unknown as { env?: Record<string, string> })?.env
     ?.VITE_SHOP_WHATSAPP_NUMBER || "919030901233";
@@ -39,24 +39,27 @@ export function buildOrderThankYouMessage(
 ): string {
   const lines = items.map((i) => {
     const amt = Math.round(Number(i.price) * Number(i.quantity));
-    return `• ${i.product_name} (${i.unit} x${i.quantity}) - Rs.${amt}`;
+    return `â€¢ ${i.product_name} (${i.unit} x${i.quantity}) - Rs.${amt}`;
   });
 
   const parts = [
-    `Hello ${order.customer_name || "Customer"}! 🙏`,
+    `Hello ${order.customer_name || "Customer"}! ðŸ™`,
     `Thank you for ordering from *MANAPALLE PRODUCTS*!`,
     ``,
-    `🧾 Order ID: ${order.order_number}`,
-    `📍 ${order.flat_no}, ${order.community_name} / ${order.block_name}`,
-    ...(order.packing_note ? [`📝 Note: ${order.packing_note}`] : []),
+    `ðŸ§¾ Order ID: ${order.order_number}`,
+    `ðŸ“ ${order.flat_no}, ${order.community_name} / ${order.block_name}`,
+    ...(order.packing_note ? [`ðŸ“ Note: ${order.packing_note}`] : []),
     ``,
     `Your order:`,
     ...lines,
     ``,
+    `Subtotal: Rs.${Math.round(items.reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0))}`,
+    `Platform fee (2%): Rs.${Math.round(items.reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0) * 0.02)}`,
+    `GST (5%): Rs.${Math.round(items.reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0) * 0.05)}`,
     `*Total: Rs.${Math.round(Number(order.total))}* (Free delivery)`,
     ``,
     `We will deliver soon. Need help? Call ${SHOP_DISPLAY_NUMBER}.`,
-    `Thank you! Visit again! 🙏`,
+    `Thank you! Visit again! ðŸ™`,
   ];
   return parts.join("\n");
 }

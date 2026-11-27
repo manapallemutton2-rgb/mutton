@@ -1,14 +1,24 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+﻿import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle, ArrowLeft, Bluetooth, MapPin, Home, FileText, Truck, MessageCircle } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  CheckCircle,
+  ArrowLeft,
+  Bluetooth,
+  MapPin,
+  Home,
+  FileText,
+  Truck,
+  MessageCircle,
+} from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
 import { supabase } from "@/integrations/supabase/client";
 import { CartItem, cartTotal, clearCart, getCart } from "@/lib/cart";
+import { calculatePriceBreakdown } from "@/lib/pricing";
 import { getPhone, getName } from "@/lib/session";
 import { isPrinterConnected, printReceipt as btPrintReceipt } from "@/lib/bt-printer";
-import { placeOrderWithStockCheck } from "@/lib/place-order.server";
+import { createRazorpayOrder, placePaidOrder } from "@/lib/razorpay.server";
 import { sendOrderWhatsApp } from "@/lib/send-whatsapp.server";
 import { buildOrderThankYouMessage, buildShopWaLink } from "@/lib/whatsapp";
 
@@ -49,6 +59,7 @@ function CheckoutPage() {
   >([]);
   const [waLink, setWaLink] = useState("");
   const [waStatus, setWaStatus] = useState<"sending" | "sent" | "manual" | "failed">("sending");
+  const [isProcessing, setIsProcessing] = useState(false);
 
   useEffect(() => {
     const update = () => {
@@ -112,118 +123,84 @@ function CheckoutPage() {
     staleTime: 300_000,
   });
 
-  const placeOrderMutation = useMutation({
-    mutationFn: async () => {
-      const phone = getPhone();
-      if (!phone) throw new Error("Not logged in");
-      const customerName = getName() || "";
-      const community = communities.find((c) => c.id === communityId);
-      const block = blocks.find((b) => b.id === blockId);
-      if (!community || !block) throw new Error("Invalid community or block selection");
+  const finalizeOrderSuccess = (orderNumber: string) => {
+    const phone = getPhone();
+    const customerName = getName() || "";
+    const community = communities.find((c) => c.id === communityId);
+    const block = blocks.find((b) => b.id === blockId);
+    const snapshotTotal = calculatePriceBreakdown(cartTotal(items)).total;
+    const snapshotItems = items.map((i) => ({
+      product_name: i.name,
+      unit: i.unit,
+      price: i.price,
+      quantity: i.quantity,
+    }));
+    const orderInfo = {
+      order_number: orderNumber,
+      customer_name: customerName,
+      flat_no: flatNo,
+      phone: phone || "",
+      community_name: community?.name || "",
+      block_name: block?.name || "",
+      total: snapshotTotal,
+      packing_note: packingNote || null,
+    };
+    const fallbackMsg = buildOrderThankYouMessage(orderInfo, snapshotItems);
+    const fallbackLink = buildShopWaLink(fallbackMsg);
+    setWaLink(fallbackLink);
+    setWaStatus("sending");
 
-      const result = await placeOrderWithStockCheck({
-        data: {
-          order: {
-            phone,
-            customer_name: customerName,
-            flat_no: flatNo,
-            alt_phone: altPhone || null,
-            packing_note: packingNote || null,
-            community_id: communityId,
-            block_id: blockId,
-            community_name: community.name,
-            block_name: block.name,
-            total: cartTotal(items),
-          },
-          items: items.map((i) => ({
-            product_id: i.product_id,
-            product_name: i.name,
-            unit: i.unit,
-            price: i.price,
-            quantity: i.quantity,
-          })),
-        },
-      });
-      return result.orderNumber;
-    },
-    onSuccess: (orderNumber) => {
-      const phone = getPhone();
-      const customerName = getName() || "";
-      const community = communities.find((c) => c.id === communityId);
-      const block = blocks.find((b) => b.id === blockId);
-      const snapshotTotal = cartTotal(items);
-      const snapshotItems = items.map((i) => ({
-        product_name: i.name,
-        unit: i.unit,
-        price: i.price,
-        quantity: i.quantity,
-      }));
-      const orderInfo = {
-        order_number: orderNumber,
-        customer_name: customerName,
-        flat_no: flatNo,
+    clearCart();
+    setDone(orderNumber);
+    setDoneOrder({
+      id: orderNumber,
+      order_number: orderNumber,
+      customer_name: customerName,
+      flat_no: flatNo,
+      phone: phone || "",
+      alt_phone: altPhone || null,
+      packing_note: packingNote || null,
+      community_name: community?.name || "",
+      block_name: block?.name || "",
+      total: snapshotTotal,
+      created_at: new Date().toISOString(),
+    });
+    setDoneItems(snapshotItems);
+    queryClient.invalidateQueries({ queryKey: ["orders"] });
+    queryClient.invalidateQueries({ queryKey: ["products", "active"] });
+
+    sendOrderWhatsApp({
+      data: {
         phone: phone || "",
+        customer_name: customerName,
+        order_number: orderNumber,
+        flat_no: flatNo,
         community_name: community?.name || "",
         block_name: block?.name || "",
         total: snapshotTotal,
         packing_note: packingNote || null,
-      };
-      // Instant fallback link (works today, no API setup needed)
-      const fallbackMsg = buildOrderThankYouMessage(orderInfo, snapshotItems);
-      const fallbackLink = buildShopWaLink(fallbackMsg);
-      setWaLink(fallbackLink);
-      setWaStatus("sending");
-
-      clearCart();
-      setDone(orderNumber);
-      setDoneOrder({
-        id: orderNumber,
-        order_number: orderNumber,
-        customer_name: customerName,
-        flat_no: flatNo,
-        phone: phone || "",
-        alt_phone: altPhone || null,
-        packing_note: packingNote || null,
-        community_name: community?.name || "",
-        block_name: block?.name || "",
-        total: snapshotTotal,
-        created_at: new Date().toISOString(),
-      });
-      setDoneItems(snapshotItems);
-      queryClient.invalidateQueries({ queryKey: ["orders"] });
-      queryClient.invalidateQueries({ queryKey: ["products", "active"] });
-
-      // Auto-send thank-you + order details to the CUSTOMER's WhatsApp number.
-      // If WHATSAPP_TOKEN is not configured on the server, this returns
-      // not-configured and the customer uses the one-tap button instead.
-      sendOrderWhatsApp({
-        data: {
-          phone: phone || "",
-          customer_name: customerName,
-          order_number: orderNumber,
-          flat_no: flatNo,
-          community_name: community?.name || "",
-          block_name: block?.name || "",
-          total: snapshotTotal,
-          packing_note: packingNote || null,
-          items: snapshotItems,
-        },
+        items: snapshotItems,
+      },
+    })
+      .then((res) => {
+        if (res.waLink) setWaLink(res.waLink);
+        setWaStatus(res.sent ? "sent" : res.reason === "not-configured" ? "manual" : "failed");
       })
-        .then((res) => {
-          if (res.waLink) setWaLink(res.waLink);
-          setWaStatus(res.sent ? "sent" : res.reason === "not-configured" ? "manual" : "failed");
-        })
-        .catch(() => setWaStatus("failed"));
-    },
-    onError: (err: Error) => {
-      setError(err.message);
-    },
-  });
+      .catch(() => setWaStatus("failed"));
+  };
 
-  const blocksForCommunity = blocks.filter((b) => b.community_id === communityId);
-  const total = cartTotal(items);
+  const loadRazorpayScript = () => {
+    return new Promise<boolean>((resolve, reject) => {
+      if ((window as unknown as { Razorpay?: unknown }).Razorpay) return resolve(true);
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.onload = () => resolve(true);
+      script.onerror = () => reject(new Error("Failed to load Razorpay checkout"));
+      document.body.appendChild(script);
+    });
+  };
 
-  const placeOrder = (e: React.FormEvent) => {
+  const handlePay = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     if (!ordersOpen) {
@@ -246,8 +223,121 @@ function CheckoutPage() {
       setError("Your cart is empty");
       return;
     }
-    placeOrderMutation.mutate();
+
+    const phone = getPhone();
+    if (!phone) {
+      navigate({ to: "/login" });
+      return;
+    }
+    const customerName = getName() || "";
+    const community = communities.find((c) => c.id === communityId);
+    const block = blocks.find((b) => b.id === blockId);
+    if (!community || !block) {
+      setError("Invalid community or block selection");
+      return;
+    }
+
+    setIsProcessing(true);
+    try {
+      const rzpOrder = await createRazorpayOrder({
+        data: {
+          amount: total,
+          items: items.map((i) => ({
+            product_id: i.product_id,
+            product_name: i.name,
+            unit: i.unit,
+            price: i.price,
+            quantity: i.quantity,
+          })),
+        },
+      });
+
+      await loadRazorpayScript();
+
+      const paymentResponse = await new Promise<{
+        razorpay_order_id: string;
+        razorpay_payment_id: string;
+        razorpay_signature: string;
+      }>((resolve, reject) => {
+        const options = {
+          key: rzpOrder.keyId,
+          amount: rzpOrder.amount,
+          currency: rzpOrder.currency,
+          name: "Manapalle Products",
+          description: "Order payment",
+          order_id: rzpOrder.orderId,
+          handler: (response: {
+            razorpay_order_id: string;
+            razorpay_payment_id: string;
+            razorpay_signature: string;
+          }) => resolve(response),
+          modal: {
+            ondismiss: () => reject(new Error("Payment cancelled by user")),
+          },
+          prefill: {
+            name: customerName,
+            contact: phone,
+          },
+          theme: { color: "#145B42" },
+        };
+        const rzp = new (
+          window as unknown as {
+            Razorpay: new (o: unknown) => {
+              open: () => void;
+              on: (e: string, cb: (r: unknown) => void) => void;
+            };
+          }
+        ).Razorpay(options);
+        rzp.on("payment.failed", (resp: unknown) => {
+          const r = resp as { error?: { description?: string } };
+          reject(new Error(r?.error?.description || "Payment failed"));
+        });
+        rzp.open();
+      });
+
+      const result = await placePaidOrder({
+        data: {
+          order: {
+            phone,
+            customer_name: customerName,
+            flat_no: flatNo,
+            alt_phone: altPhone || null,
+            packing_note: packingNote || null,
+            community_id: communityId,
+            block_id: blockId,
+            community_name: community.name,
+            block_name: block.name,
+            total: total,
+          },
+          items: items.map((i) => ({
+            product_id: i.product_id,
+            product_name: i.name,
+            unit: i.unit,
+            price: i.price,
+            quantity: i.quantity,
+          })),
+          payment: {
+            razorpay_order_id: paymentResponse.razorpay_order_id,
+            razorpay_payment_id: paymentResponse.razorpay_payment_id,
+            razorpay_signature: paymentResponse.razorpay_signature,
+          },
+        },
+      });
+
+      finalizeOrderSuccess(result.orderNumber);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Payment failed");
+    } finally {
+      setIsProcessing(false);
+    }
   };
+
+  const blocksForCommunity = blocks.filter((b) => b.community_id === communityId);
+  const subtotal = cartTotal(items);
+  const priceBreakdown = calculatePriceBreakdown(subtotal);
+  const total = priceBreakdown.total;
+
+  const placeOrder = handlePay;
 
   const btPrint = async () => {
     if (!doneOrder) return;
@@ -300,20 +390,20 @@ function CheckoutPage() {
             </div>
             {waStatus === "sending" && (
               <p className="mt-2 text-sm text-muted-foreground">
-                Sending thank-you + bill to your WhatsApp…
+                Sending thank-you + bill to your WhatsAppGÇª
               </p>
             )}
             {waStatus === "sent" && (
               <p className="mt-2 text-sm text-green-700">
-                ✅ Thank-you message with your order details has been sent to your WhatsApp
-                number ({doneOrder?.phone}).
+                Gï¿½ï¿½ Thank-you message with your order details has been sent to your WhatsApp number (
+                {doneOrder?.phone}).
               </p>
             )}
             {(waStatus === "manual" || waStatus === "failed") && (
               <>
                 <p className="mt-2 text-sm text-muted-foreground">
                   {waStatus === "failed"
-                    ? "Auto-send failed — tap below to get your bill on WhatsApp:"
+                    ? "Auto-send failed Gï¿½ï¿½ tap below to get your bill on WhatsApp:"
                     : "Tap below to get your thank-you bill on WhatsApp:"}
                 </p>
                 {waLink && (
@@ -419,6 +509,29 @@ function CheckoutPage() {
                   </tbody>
                 </table>
                 <div className="divider" />
+                {(() => {
+                  const rs = doneItems.reduce(
+                    (s, i) => s + Number(i.price) * Number(i.quantity),
+                    0,
+                  );
+                  const rb = calculatePriceBreakdown(rs);
+                  return (
+                    <>
+                      <div className="row" style={{ fontSize: 11 }}>
+                        <span>Subtotal</span>
+                        <span>INR {Math.round(rb.subtotal)}</span>
+                      </div>
+                      <div className="row" style={{ fontSize: 11 }}>
+                        <span>Platform fee (2%)</span>
+                        <span>INR {Math.round(rb.platformFee)}</span>
+                      </div>
+                      <div className="row" style={{ fontSize: 11 }}>
+                        <span>GST (5%)</span>
+                        <span>INR {Math.round(rb.gst)}</span>
+                      </div>
+                    </>
+                  );
+                })()}
                 <div className="row" style={{ fontWeight: 800, fontSize: 13 }}>
                   <span>TOTAL</span>
                   <span>INR {Math.round(Number(doneOrder.total))}</span>
@@ -587,6 +700,18 @@ function CheckoutPage() {
               </div>
               <div className="mt-4 border-t pt-4 sm:mt-5 sm:pt-5">
                 <div className="flex justify-between text-sm sm:text-base">
+                  <span className="text-muted-foreground">Subtotal</span>
+                  <span className="font-medium">INR {Math.round(priceBreakdown.subtotal)}</span>
+                </div>
+                <div className="mt-1 flex justify-between text-sm sm:text-base">
+                  <span className="text-muted-foreground">Platform fee (2%)</span>
+                  <span className="font-medium">INR {Math.round(priceBreakdown.platformFee)}</span>
+                </div>
+                <div className="mt-1 flex justify-between text-sm sm:text-base">
+                  <span className="text-muted-foreground">GST (5%)</span>
+                  <span className="font-medium">INR {Math.round(priceBreakdown.gst)}</span>
+                </div>
+                <div className="mt-1 flex justify-between text-sm sm:text-base">
                   <span className="text-muted-foreground">Delivery</span>
                   <span className="font-medium text-green-700">Free</span>
                 </div>
@@ -601,14 +726,15 @@ function CheckoutPage() {
                 </div>
               )}
               <button
-                disabled={placeOrderMutation.isPending || !ordersOpen}
+                type="submit"
+                disabled={isProcessing || !ordersOpen}
                 className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3.5 text-base font-semibold text-primary-foreground transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50 sm:mt-6 sm:py-4 sm:text-lg"
               >
-                {placeOrderMutation.isPending
-                  ? "Placing Order..."
+                {isProcessing
+                  ? "Processing Payment..."
                   : !ordersOpen
                     ? "Orders Closed"
-                    : "Place Order"}
+                    : "Pay with Razorpay"}
               </button>
             </div>
           </div>

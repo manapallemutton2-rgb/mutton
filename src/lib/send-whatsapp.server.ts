@@ -1,4 +1,4 @@
-import { createServerFn } from "@tanstack/react-start";
+﻿import { createServerFn } from "@tanstack/react-start";
 
 type OrderItemInput = {
   product_name: string;
@@ -30,7 +30,7 @@ function normalizeTo91(phone: string): string {
 function buildMessage(order: SendInput): string {
   const lines = order.items.map((i) => {
     const amt = Math.round(Number(i.price) * Number(i.quantity));
-    return `• ${i.product_name} (${i.unit} x${i.quantity}) - Rs.${amt}`;
+    return `â€¢ ${i.product_name} (${i.unit} x${i.quantity}) - Rs.${amt}`;
   });
   return [
     `Hello ${order.customer_name || "Customer"}!`,
@@ -43,6 +43,9 @@ function buildMessage(order: SendInput): string {
     `Your order:`,
     ...lines,
     ``,
+    `Subtotal: Rs.${Math.round(order.items.reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0))}`,
+    `Platform fee (2%): Rs.${Math.round(order.items.reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0) * 0.02)}`,
+    `GST (5%): Rs.${Math.round(order.items.reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0) * 0.05)}`,
     `Total: Rs.${Math.round(Number(order.total))} (Free delivery)`,
     ``,
     `We will deliver soon. Need help? Call 9030 90 1233.`,
@@ -60,7 +63,7 @@ function buildMessage(order: SendInput): string {
  * AiSensy endpoint: POST https://backend.aisensy.com/campaign/t1/api/v2
  * Your template's {{params}} are filled from templateParams below.
  * If env is missing it returns not-configured and the client shows the
- * one-tap "Get bill on WhatsApp" button instead — ordering never breaks.
+ * one-tap "Get bill on WhatsApp" button instead â€” ordering never breaks.
  */
 export const sendOrderWhatsApp = createServerFn({ method: "POST" })
   .validator((data: unknown) => data as SendInput)

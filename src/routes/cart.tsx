@@ -6,6 +6,7 @@ import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
 import { supabase } from "@/integrations/supabase/client";
 import { CartItem, cartTotal, getCart, removeFromCart, unitToKg } from "@/lib/cart";
+import { calculatePriceBreakdown } from "@/lib/pricing";
 import { getPhone } from "@/lib/session";
 
 export const Route = createFileRoute("/cart")({
@@ -60,7 +61,9 @@ function CartPage() {
     };
   }, [navigate]);
 
-  const total = cartTotal(items);
+  const subtotal = cartTotal(items);
+  const priceBreakdown = calculatePriceBreakdown(subtotal);
+  const total = priceBreakdown.total;
   const itemCount = items.reduce((s, i) => s + i.quantity, 0);
 
   return (
@@ -152,7 +155,15 @@ function CartPage() {
                 <div className="space-y-3 text-sm sm:space-y-4 sm:text-base">
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Items ({itemCount})</span>
-                    <span className="font-medium">INR {Math.round(total)}</span>
+                    <span className="font-medium">INR {Math.round(subtotal)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Platform fee (2%)</span>
+                    <span className="font-medium">INR {Math.round(priceBreakdown.platformFee)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">GST (5%)</span>
+                    <span className="font-medium">INR {Math.round(priceBreakdown.gst)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Delivery</span>

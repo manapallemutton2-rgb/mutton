@@ -1,4 +1,4 @@
-export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
+﻿export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
 export type Database = {
   // Allows to automatically instantiate createClient with right options
@@ -116,7 +116,12 @@ export type Database = {
           id: string;
           order_number: string;
           packing_note: string | null;
+          payment_method: string | null;
+          payment_status: string;
           phone: string;
+          razorpay_order_id: string | null;
+          razorpay_payment_id: string | null;
+          razorpay_signature: string | null;
           status: string;
           total: number;
         };
@@ -132,7 +137,12 @@ export type Database = {
           id?: string;
           order_number?: string;
           packing_note?: string | null;
+          payment_method?: string | null;
+          payment_status?: string;
           phone: string;
+          razorpay_order_id?: string | null;
+          razorpay_payment_id?: string | null;
+          razorpay_signature?: string | null;
           status?: string;
           total?: number;
         };
@@ -148,7 +158,12 @@ export type Database = {
           id?: string;
           order_number?: string;
           packing_note?: string | null;
+          payment_method?: string | null;
+          payment_status?: string;
           phone?: string;
+          razorpay_order_id?: string | null;
+          razorpay_payment_id?: string | null;
+          razorpay_signature?: string | null;
           status?: string;
           total?: number;
         };
