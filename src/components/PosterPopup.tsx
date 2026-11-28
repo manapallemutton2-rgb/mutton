@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { X, ChevronLeft, ChevronRight } from "lucide-react";
 
-const POSTERS = ["/1poster.jpg", "/2poster.jpg"];
+const POSTERS = [
+  { src: "/ManaPalle_Popup_1_Fresh_Products.jpg", alt: "Fresh Mana Palle products" },
+  { src: "/ManaPalle_Popup_2_Vegetables_Rice.jpg", alt: "Vegetables and rice" },
+  { src: "/ManaPalle_Popup_3_QualityOfficer_Order.jpg", alt: "Quality officer checking an order" },
+];
 
 export function PosterPopup() {
   const [open, setOpen] = useState(true);
@@ -65,9 +69,9 @@ export function PosterPopup() {
           }}
         >
           <img
-            key={POSTERS[index]}
-            src={POSTERS[index]}
-            alt={index === 0 ? "Mana Palle Products launch offer" : "Why Mana Palle is different"}
+            key={POSTERS[index].src}
+            src={POSTERS[index].src}
+            alt={POSTERS[index].alt}
             className="max-h-[75vh] w-full object-contain"
             draggable={false}
           />
@@ -99,7 +103,9 @@ export function PosterPopup() {
               onClick={() => setIndex(i)}
               aria-label={`Go to poster ${i + 1}`}
               className={`h-2 rounded-full transition-all duration-300 ${
-                i === index ? "w-6 bg-primary" : "w-2 bg-muted-foreground/30 hover:bg-muted-foreground/50"
+                i === index
+                  ? "w-6 bg-primary"
+                  : "w-2 bg-muted-foreground/30 hover:bg-muted-foreground/50"
               }`}
             />
           ))}
