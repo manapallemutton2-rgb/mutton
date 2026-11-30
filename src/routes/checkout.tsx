@@ -734,7 +734,7 @@ function CheckoutPage() {
                   ? "Processing Payment..."
                   : !ordersOpen
                     ? "Orders Closed"
-                    : "Pay with Razorpay"}
+                    : "Pay Online"}
               </button>
             </div>
           </div>
