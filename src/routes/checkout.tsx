@@ -658,7 +658,7 @@ function CheckoutPage() {
                 disabled={isProcessing || !ordersOpen}
                 className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3.5 text-base font-semibold text-primary-foreground transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50 sm:mt-6 sm:py-4 sm:text-lg"
               >
-                {isProcessing ? "Placing Order..." : !ordersOpen ? "Orders Closed" : "Place Order"}
+                {isProcessing ? "Processing Payment..." : !ordersOpen ? "Orders Closed" : "Pay with Razorpay"}
               </button>
             </div>
           </div>
