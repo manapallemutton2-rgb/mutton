@@ -419,3 +419,27 @@ export const recordSiteVisit = createServerFn({ method: "POST" })
     await admin.from("settings").upsert({ key: "site_visits", value: String(next) }, { onConflict: "key" });
     return { count: next };
   });
+
+export const recordSiteVisitor = createServerFn({ method: "POST" })
+  .validator((data: unknown) => {
+    const d = data as { visitorId: string };
+    if (typeof d?.visitorId !== "string" || !d.visitorId) throw new Error("Invalid visitor");
+    return { visitorId: d.visitorId };
+  })
+  .handler(async ({ data }) => {
+    const admin = await getAdminClient();
+    await (admin as any).from("site_visitors").upsert(
+      { visitor_id: data.visitorId, last_seen: new Date().toISOString() },
+      { onConflict: "visitor_id" },
+    );
+    return { ok: true };
+  });
+
+export const getSiteVisitorCount = createServerFn({ method: "GET" }).handler(async () => {
+  const admin = await getAdminClient();
+  const { count, error } = await (admin as any)
+    .from("site_visitors")
+    .select("*", { count: "exact", head: true });
+  if (error) return { count: 0 };
+  return { count: count || 0 };
+});

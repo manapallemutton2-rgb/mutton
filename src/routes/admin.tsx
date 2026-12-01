@@ -63,7 +63,7 @@ import {
   adminRemoveProductImage,
   adminDeleteOrder,
   adminDeleteAllOrders,
-  recordSiteVisit,
+  getSiteVisitorCount,
 } from "@/lib/admin-operations.server";
 import { adminUploadImage } from "@/lib/upload-image.server";
 
@@ -284,16 +284,11 @@ function StatsTab() {
     staleTime: 300_000,
   });
 
-  const { data: siteVisitsSetting } = useQuery<string>({
-    queryKey: ["admin", "site_visits"],
+  const { data: siteVisitCount = 0 } = useQuery<number>({
+    queryKey: ["admin", "site_visitor_count"],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("settings")
-        .select("value")
-        .eq("key", "site_visits")
-        .maybeSingle();
-      if (error) return "0";
-      return data?.value || "0";
+      const res = await getSiteVisitorCount();
+      return res.count || 0;
     },
     staleTime: 60_000,
   });
@@ -510,14 +505,14 @@ function StatsTab() {
           <div className="flex items-center gap-2 text-base text-muted-foreground">
             <TrendingUp className="h-5 w-5" /> Website Visits
           </div>
-          <div className="mt-2 text-3xl font-bold">{Number(siteVisitsSetting || 0)}</div>
+          <div className="mt-2 text-3xl font-bold">{siteVisitCount}</div>
         </div>
         <div className="rounded-xl border bg-primary/10 p-6 ring-2 ring-primary">
           <div className="flex items-center gap-2 text-base font-semibold text-primary">
             <Users className="h-5 w-5" /> Visits Without Order
           </div>
           <div className="mt-2 text-4xl font-extrabold text-primary">
-            {Math.max(0, Number(siteVisitsSetting || 0) - totalOrders)}
+            {Math.max(0, siteVisitCount - uniqueCustomers)}
           </div>
         </div>
         <div className="rounded-xl border bg-card p-6">

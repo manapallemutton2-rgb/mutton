@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { getPhone, getRole } from "@/lib/session";
-import { recordSiteVisit } from "@/lib/admin-operations.server";
+import { recordSiteVisitor } from "@/lib/admin-operations.server";
 
 export const Route = createFileRoute("/")({
   component: Index,
@@ -11,9 +11,16 @@ function Index() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (typeof window !== "undefined" && !sessionStorage.getItem("mm_site_visit_recorded")) {
-      sessionStorage.setItem("mm_site_visit_recorded", "1");
-      recordSiteVisit().catch(() => {});
+    if (typeof window !== "undefined") {
+      let vid = localStorage.getItem("mm_visitor_id");
+      if (!vid) {
+        vid = crypto.randomUUID();
+        localStorage.setItem("mm_visitor_id", vid);
+      }
+      if (!sessionStorage.getItem("mm_site_visit_recorded")) {
+        sessionStorage.setItem("mm_site_visit_recorded", "1");
+        recordSiteVisitor({ data: { visitorId: vid } }).catch(() => {});
+      }
     }
     const p = getPhone();
     const role = getRole();
