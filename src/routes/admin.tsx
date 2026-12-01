@@ -63,6 +63,7 @@ import {
   adminRemoveProductImage,
   adminDeleteOrder,
   adminDeleteAllOrders,
+  recordSiteVisit,
 } from "@/lib/admin-operations.server";
 import { adminUploadImage } from "@/lib/upload-image.server";
 
@@ -283,6 +284,20 @@ function StatsTab() {
     staleTime: 300_000,
   });
 
+  const { data: siteVisitsSetting } = useQuery<string>({
+    queryKey: ["admin", "site_visits"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("settings")
+        .select("value")
+        .eq("key", "site_visits")
+        .maybeSingle();
+      if (error) return "0";
+      return data?.value || "0";
+    },
+    staleTime: 60_000,
+  });
+
   if (loadingOrders || loadingItems || loadingProducts)
     return (
       <div className="space-y-3">
@@ -490,6 +505,12 @@ function StatsTab() {
             <BarChart3 className="h-5 w-5" /> Total Orders
           </div>
           <div className="mt-2 text-3xl font-bold">{totalOrders}</div>
+        </div>
+        <div className="rounded-xl border bg-card p-6">
+          <div className="flex items-center gap-2 text-base text-muted-foreground">
+            <TrendingUp className="h-5 w-5" /> Website Visits
+          </div>
+          <div className="mt-2 text-3xl font-bold">{Number(siteVisitsSetting || 0)}</div>
         </div>
         <div className="rounded-xl border bg-card p-6">
           <div className="flex items-center gap-2 text-base text-muted-foreground">
@@ -2004,6 +2025,14 @@ function OrdersTab() {
               >
                 <Download className="h-4 w-4" /> Download CSV
               </button>
+              <a
+                href="https://dashboard.razorpay.com/app/orders"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+              >
+                Razorpay Dashboard
+              </a>
               <button
                 onClick={handleDeleteAllOrders}
                 disabled={deleteAllOrdersMutation.isPending}
