@@ -514,6 +514,24 @@ function StatsTab() {
         </div>
         <div className="rounded-xl border bg-card p-6">
           <div className="flex items-center gap-2 text-base text-muted-foreground">
+            <Users className="h-5 w-5" /> Visits Without Order
+          </div>
+          <div className="mt-2 text-3xl font-bold">
+            {Math.max(0, Number(siteVisitsSetting || 0) - totalOrders)}
+          </div>
+        </div>
+        <div className="rounded-xl border bg-card p-6">
+          <div className="flex items-center gap-2 text-base text-muted-foreground">
+            <BarChart3 className="h-5 w-5" /> Conversion Rate
+          </div>
+          <div className="mt-2 text-3xl font-bold">
+            {Number(siteVisitsSetting || 0) > 0
+              ? `${Math.round((totalOrders / Number(siteVisitsSetting)) * 100)}%`
+              : "0%"}
+          </div>
+        </div>
+        <div className="rounded-xl border bg-card p-6">
+          <div className="flex items-center gap-2 text-base text-muted-foreground">
             <IndianRupee className="h-5 w-5" /> Total Revenue
           </div>
           <div className="mt-2 text-3xl font-bold">INR {totalRevenue}</div>
