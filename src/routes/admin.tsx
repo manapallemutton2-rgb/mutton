@@ -3422,16 +3422,9 @@ function ProductsTab() {
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                  Image URL (optional)
+                  Product Image
                 </label>
-                <input
-                  value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
-                  placeholder="https://..."
-                  type="url"
-                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
-                />
-                <label className="mt-2 flex cursor-pointer items-center justify-center gap-2 rounded-xl border bg-background px-4 py-3 text-sm font-medium hover:bg-muted">
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border bg-background px-4 py-3 text-sm font-medium hover:bg-muted">
                   <input
                     type="file"
                     accept="image/*"
