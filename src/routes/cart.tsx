@@ -1,11 +1,18 @@
 ﻿import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Trash2, ShoppingBag } from "lucide-react";
+import { ArrowLeft, Minus, Plus, Trash2, ShoppingBag } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
 import { supabase } from "@/integrations/supabase/client";
-import { CartItem, cartTotal, getCart, removeFromCart, unitToKg } from "@/lib/cart";
+import {
+  CartItem,
+  cartTotal,
+  getCart,
+  removeFromCart,
+  unitToKg,
+  updateQty,
+} from "@/lib/cart";
 import { calculatePriceBreakdown } from "@/lib/pricing";
 import { getPhone } from "@/lib/session";
 
@@ -43,6 +50,26 @@ function CartPage() {
   });
 
   const ordersOpen = settings.orders_open !== "false";
+
+  const productIds = Array.from(new Set(items.map((i) => i.product_id)));
+  const { data: productImages = {} } = useQuery<Record<string, string>>({
+    queryKey: ["cart-images", productIds],
+    queryFn: async () => {
+      if (productIds.length === 0) return {};
+      const { data, error } = await supabase
+        .from("products")
+        .select("id, image_url")
+        .in("id", productIds);
+      if (error || !data) return {};
+      const map: Record<string, string> = {};
+      data.forEach((p) => {
+        if (p.image_url) map[p.id] = p.image_url;
+      });
+      return map;
+    },
+    enabled: productIds.length > 0,
+    staleTime: 300_000,
+  });
 
   useEffect(() => {
     const update = () => {
@@ -103,13 +130,30 @@ function CartPage() {
                 const totalKg = nameItems.reduce((s, i) => s + unitToKg(i.unit, i.quantity), 0);
                 const groupTotal = nameItems.reduce((s, i) => s + i.price * i.quantity, 0);
                 const showKg = nameItems.some((i) => unitToKg(i.unit, i.quantity) !== i.quantity);
+                const image = productImages[nameItems[0].product_id];
                 return (
                   <div key={name} className="rounded-2xl border bg-card p-3 sm:p-5">
-                    <div className="mb-2 flex flex-wrap items-center justify-between gap-1 border-b pb-2">
-                      <p className="text-sm font-bold sm:text-lg">{name}</p>
-                      <p className="text-xs font-semibold text-primary sm:text-base">
-                        {showKg ? `${totalKg.toFixed(1)}kg · ` : ""}INR {Math.round(groupTotal)}
-                      </p>
+                    <div className="mb-3 flex items-center gap-3 border-b pb-3">
+                      <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-muted sm:h-20 sm:w-20">
+                        {image ? (
+                          <img
+                            src={image}
+                            alt={name}
+                            className="h-full w-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-lg font-bold text-muted-foreground/50 sm:text-2xl">
+                            {name.charAt(0)}
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-bold sm:text-lg">{name}</p>
+                        <p className="text-xs font-semibold text-primary sm:text-base">
+                          {showKg ? `${totalKg.toFixed(1)}kg · ` : ""}INR {Math.round(groupTotal)}
+                        </p>
+                      </div>
                     </div>
                     {nameItems.map((item) => {
                       const key = item.product_id + "|" + item.unit;
@@ -117,27 +161,51 @@ function CartPage() {
                       return (
                         <div
                           key={key}
-                          className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2"
+                          className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2 sm:gap-x-4"
                         >
                           <div className="min-w-0 flex-1 basis-full xs:basis-auto">
                             <p className="text-xs text-muted-foreground sm:text-sm">
                               {item.unit} · INR {item.price}/{item.unit}
                             </p>
                           </div>
-                          <div className="ml-auto flex items-center gap-2">
-                            <span className="text-xs font-bold text-primary sm:text-sm">
-                              INR {Math.round(item.price * item.quantity)}
-                            </span>
-                            {showKg && (
-                              <span className="text-[10px] text-muted-foreground sm:text-xs">
-                                {itemKg.toFixed(1)}kg
+                          <div className="ml-auto flex items-center gap-2 sm:gap-3">
+                            <div className="flex items-center gap-1 rounded-lg border bg-background p-0.5 sm:gap-1.5 sm:p-1">
+                              <button
+                                onClick={() =>
+                                  updateQty(item.product_id, item.unit, item.quantity - 1)
+                                }
+                                aria-label="Decrease quantity"
+                                className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground sm:h-8 sm:w-8"
+                              >
+                                <Minus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                              </button>
+                              <span className="min-w-[1.75rem] text-center text-sm font-bold sm:min-w-[2rem] sm:text-base">
+                                {item.quantity}
                               </span>
-                            )}
+                              <button
+                                onClick={() =>
+                                  updateQty(item.product_id, item.unit, item.quantity + 1)
+                                }
+                                aria-label="Increase quantity"
+                                className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground sm:h-8 sm:w-8"
+                              >
+                                <Plus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                              </button>
+                            </div>
+                            <span className="w-16 text-right text-xs font-bold text-primary sm:w-20 sm:text-sm">
+                              INR {Math.round(item.price * item.quantity)}
+                              {showKg && (
+                                <span className="ml-1 block text-[10px] font-normal text-muted-foreground sm:text-xs">
+                                  {itemKg.toFixed(1)}kg
+                                </span>
+                              )}
+                            </span>
                             <button
                               onClick={() => removeFromCart(item.product_id, item.unit)}
-                              className="rounded-lg p-1 text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
+                              aria-label="Remove item"
+                              className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
                             >
-                              <Trash2 className="h-3 w-3 sm:h-4 sm:w-4" />
+                              <Trash2 className="h-4 w-4 sm:h-5 sm:w-5" />
                             </button>
                           </div>
                         </div>
