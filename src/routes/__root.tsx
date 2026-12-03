@@ -105,6 +105,7 @@ function RootComponent() {
 
 function MaintenanceCheck() {
   const role = getRole();
+  const isAdmin = role === "admin";
   const isAdminLogin = typeof window !== "undefined" && window.location.pathname === "/admin-login";
 
   const { data: settings = {}, isLoading } = useQuery<Record<string, string>>({
@@ -124,32 +125,18 @@ function MaintenanceCheck() {
     staleTime: 300_000,
   });
 
-  if (role === "admin") {
-    return (
-      <>
-        <Outlet />
-        <BtPrinterButton />
-      </>
-    );
-  }
-
-  if (isAdminLogin) {
-    return (
-      <>
-        <Outlet />
-        <Footer />
-      </>
-    );
-  }
-
-  if (!isLoading && settings.maintenance_mode === "true") {
+  // Admin and admin-login bypass maintenance mode.
+  if (!isLoading && !isAdmin && !isAdminLogin && settings.maintenance_mode === "true") {
     return <MaintenanceScreen message={settings.maintenance_message} />;
   }
 
+  // Always render the same tree on server and client (footer included) so
+  // hydration never mismatches — the footer must come AFTER the page content.
   return (
     <>
       <Outlet />
       <Footer />
+      {isAdmin && <BtPrinterButton />}
     </>
   );
 }

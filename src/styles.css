@@ -178,6 +178,11 @@
   }
 }
 
+/* The admin panel is a fixed full-screen layout — no footer below it */
+body:has(.admin-shell) footer {
+  display: none !important;
+}
+
 /* Thermal 80mm printing */
 @media print {
   .thermal-only {
