@@ -84,7 +84,7 @@ export function ProductCard({
   return (
     <div className="group flex h-full flex-col overflow-hidden rounded-xl border bg-card shadow-sm transition hover:shadow-md">
       {/* Image */}
-      <div className="relative aspect-square shrink-0 overflow-hidden">
+      <div className="relative aspect-[4/3] shrink-0 overflow-hidden">
         {p.image_url ? (
           <img
             src={p.image_url}
@@ -109,7 +109,7 @@ export function ProductCard({
         <h3 className="text-sm font-semibold leading-tight sm:text-base">{p.name}</h3>
 
         {p.description && (
-          <p className="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">
+          <p className="mt-1 line-clamp-1 text-xs leading-snug text-muted-foreground">
             {p.description}
           </p>
         )}
@@ -120,7 +120,7 @@ export function ProductCard({
             <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
               per {hasSizes ? "kg" : unitLabel(p.unit)}
             </p>
-            <span className="text-base font-bold text-primary sm:text-lg">
+            <span className="text-base font-bold text-primary sm:text-base">
               INR {hasSizes ? Math.round(Number(p.price)) : Math.round(Number(p.price))}
             </span>
           </div>

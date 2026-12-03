@@ -403,7 +403,7 @@ function CategoryPage() {
 
         {/* Mobile Blinkit-style: left vertical category sidebar + products */}
         <div className="flex gap-3 md:block">
-          <aside className="md:hidden w-[84px] shrink-0 overflow-y-auto overscroll-contain rounded-xl border bg-muted/30 py-1" style={{ maxHeight: "calc(100dvh - 150px)" }}>
+          <aside className="md:hidden sticky top-2 z-10 w-[72px] shrink-0 overflow-y-auto overscroll-contain rounded-xl border bg-muted/30 py-1 h-[calc(100dvh-160px)]">
             <ul className="space-y-0.5 px-1 py-1">
               {categoryRows.map((cat) => {
                 const activeCat = cat.slug === categorySlug;
@@ -439,7 +439,7 @@ function CategoryPage() {
           <div className="min-w-0 flex-1 md:w-auto">
         {/* PRODUCTS */}
         {isLoading ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
             {[1, 2, 3, 4, 5, 6].map((i) => (
               <div key={i} className="animate-pulse overflow-hidden rounded-xl border bg-card">
                 <div className="aspect-square bg-muted" />
@@ -475,7 +475,7 @@ function CategoryPage() {
             </div>
           )
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
             {filtered.map((p, idx) => (
               <div key={p.id} className="contents">
                 {p.subcategory &&
