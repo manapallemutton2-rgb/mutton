@@ -505,52 +505,52 @@ function StatsTab() {
   return (
     <div className="space-y-6">
       {/* Overall Summary */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-2 text-base text-muted-foreground">
-            <BarChart3 className="h-5 w-5" /> Total Orders
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
+            <BarChart3 className="h-5 w-5 shrink-0" /> Total Orders
           </div>
-          <div className="mt-2 text-3xl font-bold">{totalOrders}</div>
+          <div className="mt-2 text-2xl font-bold sm:text-3xl">{totalOrders}</div>
         </div>
-        <div className="rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-2 text-base text-muted-foreground">
-            <TrendingUp className="h-5 w-5" /> Website Visits
+        <div className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
+            <TrendingUp className="h-5 w-5 shrink-0" /> Website Visits
           </div>
-          <div className="mt-2 text-3xl font-bold">{siteVisitCount}</div>
+          <div className="mt-2 text-2xl font-bold sm:text-3xl">{siteVisitCount}</div>
         </div>
-        <div className="rounded-xl border bg-primary/10 p-6 ring-2 ring-primary">
-          <div className="flex items-center gap-2 text-base font-semibold text-primary">
-            <Users className="h-5 w-5" /> Visits Without Order
+        <div className="rounded-xl border bg-primary/10 p-4 ring-2 ring-primary sm:p-6">
+          <div className="flex items-center gap-2 text-sm font-semibold text-primary sm:text-base">
+            <Users className="h-5 w-5 shrink-0" /> Visits Without Order
           </div>
-          <div className="mt-2 text-4xl font-extrabold text-primary">
+          <div className="mt-2 text-3xl font-extrabold text-primary sm:text-4xl">
             {Math.max(0, siteVisitCount - uniqueCustomers)}
           </div>
         </div>
-        <div className="rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-2 text-base text-muted-foreground">
-            <IndianRupee className="h-5 w-5" /> Total Revenue
+        <div className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
+            <IndianRupee className="h-5 w-5 shrink-0" /> Total Revenue
           </div>
-          <div className="mt-2 text-3xl font-bold">INR {totalRevenue}</div>
+          <div className="mt-2 break-all text-2xl font-bold sm:text-3xl">INR {totalRevenue}</div>
         </div>
-        <div className="rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-2 text-base text-muted-foreground">
-            <Users className="h-5 w-5" /> Customers
+        <div className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
+            <Users className="h-5 w-5 shrink-0" /> Customers
           </div>
-          <div className="mt-2 text-3xl font-bold">{uniqueCustomers}</div>
+          <div className="mt-2 text-2xl font-bold sm:text-3xl">{uniqueCustomers}</div>
         </div>
-        <div className="rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-2 text-base text-muted-foreground">
-            <TrendingUp className="h-5 w-5" /> Avg Order
+        <div className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
+            <TrendingUp className="h-5 w-5 shrink-0" /> Avg Order
           </div>
-          <div className="mt-2 text-3xl font-bold">INR {avgOrderValue}</div>
+          <div className="mt-2 break-all text-2xl font-bold sm:text-3xl">INR {avgOrderValue}</div>
         </div>
       </div>
 
       {/* Mutton / Chicken sold */}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-2 text-base text-muted-foreground">Mutton Sold</div>
-          <div className="mt-2 text-3xl font-bold text-primary">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+        <div className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">Mutton Sold</div>
+          <div className="mt-2 text-2xl font-bold text-primary sm:text-3xl">
             {muttonKg > 0 && (
               <>
                 {muttonKg % 1 === 0 ? muttonKg.toFixed(0) : muttonKg.toFixed(2)}{" "}
@@ -568,11 +568,11 @@ function StatsTab() {
             )}
           </div>
         </div>
-        <div className="rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-2 text-base text-muted-foreground">
+        <div className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
             Chicken Sold
           </div>
-          <div className="mt-2 text-3xl font-bold text-primary">
+          <div className="mt-2 text-2xl font-bold text-primary sm:text-3xl">
             {chickenKg > 0 && (
               <>
                 {chickenKg % 1 === 0 ? chickenKg.toFixed(0) : chickenKg.toFixed(2)}{" "}
