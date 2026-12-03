@@ -3663,7 +3663,10 @@ function CategoriesTab() {
   const [priority, setPriority] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [uploadingId, setUploadingId] = useState<string | null>(null);
-  const [pendingPriorities, setPendingPriorities] = useState<Record<string, string>>({});
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Category | null>(null);
+  const [editForm, setEditForm] = useState({ name: "", priority: "" });
+  const [editError, setEditError] = useState("");
 
   const { data: categories = [], isLoading } = useQuery<Category[]>({
     queryKey: ["admin", "categories"],
@@ -3689,6 +3692,7 @@ function CategoriesTab() {
       setName("");
       setPriority("");
       setImageUrl("");
+      setAdding(false);
       queryClient.invalidateQueries({ queryKey: ["admin", "categories"] });
     },
     onError: (err: Error) => {
@@ -3699,16 +3703,22 @@ function CategoriesTab() {
   const updateMutation = useMutation({
     mutationFn: ({
       id,
+      name,
       priority,
       image_url,
     }: {
       id: string;
+      name?: string;
       priority?: string;
       image_url?: string | null;
-    }) => adminUpdateCategory({ data: { id, priority, image_url } }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin", "categories"] }),
+    }) => adminUpdateCategory({ data: { id, name, priority, image_url } }),
+    onSuccess: () => {
+      setEditing(null);
+      setEditError("");
+      queryClient.invalidateQueries({ queryKey: ["admin", "categories"] });
+    },
     onError: (err: Error) => {
-      alert(err.message || "Failed to update category");
+      setEditError(err.message || "Failed to update category");
     },
   });
 
@@ -3720,6 +3730,40 @@ function CategoriesTab() {
   const add = (event: React.FormEvent) => {
     event.preventDefault();
     if (name.trim()) addMutation.mutate();
+  };
+
+  const openEdit = (item: Category) => {
+    setEditing(item);
+    setEditForm({ name: item.name, priority: item.priority?.toString() ?? "" });
+    setEditError("");
+  };
+
+  const closeEdit = () => {
+    setEditing(null);
+    setEditError("");
+  };
+
+  const saveEdit = () => {
+    if (!editing) return;
+    const nameVal = editForm.name.trim();
+    if (!nameVal) {
+      setEditError("Category name is required.");
+      return;
+    }
+    let priorityVal = "";
+    if (editForm.priority.trim() !== "") {
+      const n = Number(editForm.priority);
+      if (!Number.isInteger(n) || n < 1) {
+        setEditError("Priority must be a whole number (1 = first).");
+        return;
+      }
+      priorityVal = String(n);
+    }
+    updateMutation.mutate({
+      id: editing.id,
+      name: nameVal,
+      priority: priorityVal,
+    });
   };
 
   const uploadImage = async (category: Category, file: File) => {
@@ -3740,6 +3784,10 @@ function CategoriesTab() {
         },
       });
       await updateMutation.mutateAsync({ id: category.id, image_url: result.publicUrl });
+      // Keep the edit popup open after an image upload.
+      setEditing((prev) =>
+        prev && prev.id === category.id ? { ...prev, image_url: result.publicUrl } : prev,
+      );
     } catch (error) {
       alert(
         "Category image upload failed: " +
@@ -3752,40 +3800,19 @@ function CategoriesTab() {
 
   return (
     <div className="space-y-5">
-      <form
-        onSubmit={add}
-        className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:p-6"
-      >
-        <input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="Category name"
-          className="min-w-0 flex-1 rounded-xl border bg-background px-4 py-3 text-base"
-        />
-        <input
-          value={priority}
-          onChange={(event) => setPriority(event.target.value)}
-          placeholder="Priority (1 = first)"
-          type="number"
-          min="1"
-          step="1"
-          className="rounded-xl border bg-background px-4 py-3 text-base sm:w-52"
-        />
-        <input
-          value={imageUrl}
-          onChange={(event) => setImageUrl(event.target.value)}
-          placeholder="Image URL (optional)"
-          type="url"
-          className="rounded-xl border bg-background px-4 py-3 text-base sm:w-64"
-        />
+      <div className="flex flex-wrap items-center gap-3">
         <button
-          type="submit"
-          disabled={!name.trim() || addMutation.isPending}
-          className="rounded-xl bg-primary px-5 py-3 text-base font-medium text-primary-foreground disabled:opacity-50"
+          onClick={() => {
+            setName("");
+            setPriority("");
+            setImageUrl("");
+            setAdding(true);
+          }}
+          className="rounded-xl bg-primary px-6 py-3.5 text-base font-semibold text-primary-foreground shadow-sm hover:opacity-90 active:scale-[0.98]"
         >
-          {addMutation.isPending ? "Adding..." : "Add Category"}
+          + Add Category
         </button>
-      </form>
+      </div>
 
       {isLoading ? (
         <div className="rounded-xl border bg-card p-6 text-muted-foreground">
@@ -3839,63 +3866,236 @@ function CategoriesTab() {
                     </div>
                   </td>
                   <td className="p-3 text-muted-foreground">{item.slug}</td>
-                  <td className="p-3">
-                    <div className="flex items-center gap-1">
-                      <input
-                        defaultValue={item.priority ?? ""}
-                        type="number"
-                        min="1"
-                        step="1"
-                        placeholder="Auto"
-                        onChange={(event) => {
-                          setPendingPriorities((s) => ({ ...s, [item.id]: event.target.value }));
-                        }}
-                        className="w-28 rounded-lg border bg-background px-3 py-2"
-                      />
-                      {(() => {
-                        const v = (pendingPriorities[item.id] ?? "").trim();
-                        const current = item.priority?.toString() ?? "";
-                        const changed = v !== current;
-                        if (!changed) return null;
-                        const num = Number(v);
-                        const valid = v === "" || (num >= 1 && Number.isInteger(num));
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!valid) return;
-                              updateMutation.mutate({ id: item.id, priority: v });
-                              setPendingPriorities((s) => {
-                                const next = { ...s };
-                                delete next[item.id];
-                                return next;
-                              });
-                            }}
-                            disabled={!valid}
-                            className="rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
-                          >
-                            Save
-                          </button>
-                        );
-                      })()}
-                    </div>
-                  </td>
+                  <td className="p-3">{item.priority ?? "Auto"}</td>
                   <td className="p-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (confirm(`Delete ${item.name}?`)) deleteMutation.mutate(item.id);
-                      }}
-                      disabled={deleteMutation.isPending}
-                      className="px-2 py-2 text-sm font-medium text-destructive hover:underline disabled:opacity-50"
-                    >
-                      Delete
-                    </button>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(item)}
+                        className="rounded-xl border bg-background px-3 py-2 text-sm font-medium text-foreground hover:bg-muted"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirm(`Delete ${item.name}?`)) deleteMutation.mutate(item.id);
+                        }}
+                        disabled={deleteMutation.isPending}
+                        className="px-2 py-2 text-sm font-medium text-destructive hover:underline disabled:opacity-50"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Add Category Popup */}
+      {adding && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={() => setAdding(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add category"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold">Add Category</h3>
+              <button
+                onClick={() => setAdding(false)}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                add(event);
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Category Name
+                </label>
+                <input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="Category name"
+                  autoFocus
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Priority (1 = first, empty = auto)
+                </label>
+                <input
+                  value={priority}
+                  onChange={(event) => setPriority(event.target.value)}
+                  placeholder="Auto"
+                  type="number"
+                  min="1"
+                  step="1"
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAdding(false)}
+                  className="flex-1 rounded-xl border bg-background py-3 text-base font-medium hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!name.trim() || addMutation.isPending}
+                  className="flex-1 rounded-xl bg-primary py-3 text-base font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  {addMutation.isPending ? "Adding..." : "Add Category"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Category Popup */}
+      {editing && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={closeEdit}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit category"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold">Edit Category</h3>
+              <button
+                onClick={closeEdit}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            {editError && (
+              <p className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {editError}
+              </p>
+            )}
+
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Category Name
+                </label>
+                <input
+                  value={editForm.name}
+                  onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Priority (1 = first, empty = auto)
+                </label>
+                <input
+                  value={editForm.priority}
+                  onChange={(e) => setEditForm((f) => ({ ...f, priority: e.target.value }))}
+                  type="number"
+                  min="1"
+                  placeholder="Auto"
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Category Image
+                </label>
+                <div className="flex items-center gap-3">
+                  {editing.image_url ? (
+                    <img
+                      src={editing.image_url}
+                      alt={editing.name}
+                      className="h-16 w-16 rounded-lg border object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-16 w-16 items-center justify-center rounded-lg border bg-muted text-xs text-muted-foreground">
+                      None
+                    </div>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    id="edit-category-image"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) uploadImage(editing, file);
+                      event.target.value = "";
+                    }}
+                  />
+                  <label
+                    htmlFor="edit-category-image"
+                    className="cursor-pointer rounded-xl border bg-background px-4 py-2.5 text-sm font-medium hover:bg-muted"
+                  >
+                    {uploadingId === editing.id ? "Uploading..." : "Change Image"}
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex gap-3">
+              <button
+                onClick={closeEdit}
+                className="flex-1 rounded-xl border bg-background py-3 text-base font-medium hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={saveEdit}
+                disabled={updateMutation.isPending}
+                className="flex-1 rounded-xl bg-primary py-3 text-base font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {updateMutation.isPending ? "Saving..." : "Save"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -3908,7 +4108,10 @@ function SubcategoriesTab() {
   const [name, setName] = useState("");
   const [categorySlug, setCategorySlug] = useState("");
   const [priority, setPriority] = useState("");
-  const [pendingPriorities, setPendingPriorities] = useState<Record<string, string>>({});
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Subcategory | null>(null);
+  const [editForm, setEditForm] = useState({ name: "", category_slug: "", priority: "" });
+  const [editError, setEditError] = useState("");
 
   const { data: categories = [] } = useQuery<Category[]>({
     queryKey: ["admin", "categories"],
@@ -3943,6 +4146,7 @@ function SubcategoriesTab() {
     onSuccess: () => {
       setName("");
       setPriority("");
+      setAdding(false);
       queryClient.invalidateQueries({ queryKey: ["admin", "subcategories"] });
     },
     onError: (err: Error) => {
@@ -3955,65 +4159,86 @@ function SubcategoriesTab() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, priority }: { id: string; priority: string }) =>
-      adminUpdateSubcategory({ data: { id, priority } }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin", "subcategories"] }),
+    mutationFn: ({
+      id,
+      name,
+      category_slug,
+      priority,
+    }: {
+      id: string;
+      name?: string;
+      category_slug?: string;
+      priority?: string;
+    }) => adminUpdateSubcategory({ data: { id, name, category_slug, priority } }),
+    onSuccess: () => {
+      setEditing(null);
+      setEditError("");
+      queryClient.invalidateQueries({ queryKey: ["admin", "subcategories"] });
+    },
     onError: (err: Error) => {
-      alert(err.message || "Failed to update subcategory");
+      setEditError(err.message || "Failed to update subcategory");
     },
   });
 
+  const openEdit = (item: Subcategory) => {
+    setEditing(item);
+    setEditForm({
+      name: item.name,
+      category_slug: item.category_slug,
+      priority: item.priority?.toString() ?? "",
+    });
+    setEditError("");
+  };
+
+  const closeEdit = () => {
+    setEditing(null);
+    setEditError("");
+  };
+
+  const saveEdit = () => {
+    if (!editing) return;
+    const nameVal = editForm.name.trim();
+    if (!nameVal) {
+      setEditError("Subcategory name is required.");
+      return;
+    }
+    if (!editForm.category_slug) {
+      setEditError("Parent category is required.");
+      return;
+    }
+    let priorityVal = "";
+    if (editForm.priority.trim() !== "") {
+      const n = Number(editForm.priority);
+      if (!Number.isInteger(n) || n < 1) {
+        setEditError("Priority must be a whole number (1 = first).");
+        return;
+      }
+      priorityVal = String(n);
+    }
+    updateMutation.mutate({
+      id: editing.id,
+      name: nameVal,
+      category_slug: editForm.category_slug,
+      priority: priorityVal,
+    });
+  };
+
   return (
     <div className="space-y-5">
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (name.trim() && categorySlug) addMutation.mutate();
-        }}
-        className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:p-6"
-      >
-        <select
-          value={categorySlug}
-          onChange={(event) => {
-            setCategorySlug(event.target.value);
-            setPriority("");
-          }}
-          required
-          className="rounded-xl border bg-background px-4 py-3"
-        >
-          <option value="" disabled>
-            Select parent category
-          </option>
-          {categories.map((item) => (
-            <option key={item.slug} value={item.slug}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-        <input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="Subcategory name"
-          className="min-w-0 flex-1 rounded-xl border bg-background px-4 py-3"
-        />
-        {categorySlug && (
-          <input
-            value={priority}
-            onChange={(event) => setPriority(event.target.value)}
-            placeholder={`Priority in ${categories.find((c) => c.slug === categorySlug)?.name || categorySlug} (1 = first)`}
-            type="number"
-            min="1"
-            className="rounded-xl border bg-background px-4 py-3 sm:w-40"
-          />
-        )}
+      <div className="flex flex-wrap items-center gap-3">
         <button
-          type="submit"
-          disabled={!name.trim() || !categorySlug || addMutation.isPending}
-          className="rounded-xl bg-primary px-5 py-3 font-medium text-primary-foreground disabled:opacity-50"
+          onClick={() => {
+            setName("");
+            setCategorySlug("");
+            setPriority("");
+            setAdding(true);
+          }}
+          className="rounded-xl bg-primary px-6 py-3.5 text-base font-semibold text-primary-foreground shadow-sm hover:opacity-90 active:scale-[0.98]"
         >
-          {addMutation.isPending ? "Adding..." : "Add Subcategory"}
+          + Add Subcategory
         </button>
-      </form>
+      </div>
+
       {isLoading ? (
         <div className="rounded-xl border bg-card p-6 text-muted-foreground">
           Loading subcategories...
@@ -4037,62 +4262,244 @@ function SubcategoriesTab() {
                     {categories.find((category) => category.slug === item.category_slug)?.name ||
                       item.category_slug}
                   </td>
-                  <td className="p-3">
-                    <div className="flex items-center gap-1">
-                      <input
-                        defaultValue={item.priority ?? ""}
-                        type="number"
-                        min="1"
-                        step="1"
-                        placeholder="Auto"
-                        onChange={(event) => {
-                          setPendingPriorities((s) => ({ ...s, [item.id]: event.target.value }));
-                        }}
-                        className="w-24 rounded-lg border bg-background px-3 py-2 text-sm"
-                      />
-                      {(() => {
-                        const v = (pendingPriorities[item.id] ?? "").trim();
-                        const current = item.priority?.toString() ?? "";
-                        const changed = v !== current;
-                        if (!changed) return null;
-                        const num = Number(v);
-                        const valid = v === "" || (num >= 1 && Number.isInteger(num));
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!valid) return;
-                              updateMutation.mutate({ id: item.id, priority: v });
-                              setPendingPriorities((s) => {
-                                const next = { ...s };
-                                delete next[item.id];
-                                return next;
-                              });
-                            }}
-                            disabled={!valid}
-                            className="rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
-                          >
-                            Save
-                          </button>
-                        );
-                      })()}
-                    </div>
-                  </td>
+                  <td className="p-3">{item.priority ?? "Auto"}</td>
                   <td className="p-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (confirm(`Delete ${item.name}?`)) deleteMutation.mutate(item.id);
-                      }}
-                      className="px-2 py-2 text-sm font-medium text-destructive hover:underline"
-                    >
-                      Delete
-                    </button>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(item)}
+                        className="rounded-xl border bg-background px-3 py-2 text-sm font-medium text-foreground hover:bg-muted"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirm(`Delete ${item.name}?`)) deleteMutation.mutate(item.id);
+                        }}
+                        className="px-2 py-2 text-sm font-medium text-destructive hover:underline"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Add Subcategory Popup */}
+      {adding && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={() => setAdding(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add subcategory"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold">Add Subcategory</h3>
+              <button
+                onClick={() => setAdding(false)}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (name.trim() && categorySlug) addMutation.mutate();
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Parent Category
+                </label>
+                <select
+                  value={categorySlug}
+                  onChange={(event) => {
+                    setCategorySlug(event.target.value);
+                    setPriority("");
+                  }}
+                  required
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                >
+                  <option value="" disabled>
+                    Select parent category
+                  </option>
+                  {categories.map((item) => (
+                    <option key={item.slug} value={item.slug}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Subcategory Name
+                </label>
+                <input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="Subcategory name"
+                  autoFocus
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+              {categorySlug && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Priority (1 = first, empty = auto)
+                  </label>
+                  <input
+                    value={priority}
+                    onChange={(event) => setPriority(event.target.value)}
+                    placeholder="Auto"
+                    type="number"
+                    min="1"
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  />
+                </div>
+              )}
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAdding(false)}
+                  className="flex-1 rounded-xl border bg-background py-3 text-base font-medium hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!name.trim() || !categorySlug || addMutation.isPending}
+                  className="flex-1 rounded-xl bg-primary py-3 text-base font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  {addMutation.isPending ? "Adding..." : "Add Subcategory"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Subcategory Popup */}
+      {editing && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={closeEdit}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit subcategory"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold">Edit Subcategory</h3>
+              <button
+                onClick={closeEdit}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            {editError && (
+              <p className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {editError}
+              </p>
+            )}
+
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Subcategory Name
+                </label>
+                <input
+                  value={editForm.name}
+                  onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Parent Category
+                </label>
+                <select
+                  value={editForm.category_slug}
+                  onChange={(e) =>
+                    setEditForm((f) => ({ ...f, category_slug: e.target.value }))
+                  }
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                >
+                  <option value="" disabled>
+                    Select parent category
+                  </option>
+                  {categories.map((item) => (
+                    <option key={item.slug} value={item.slug}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Priority (1 = first, empty = auto)
+                </label>
+                <input
+                  value={editForm.priority}
+                  onChange={(e) => setEditForm((f) => ({ ...f, priority: e.target.value }))}
+                  type="number"
+                  min="1"
+                  placeholder="Auto"
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+            </div>
+
+            <div className="mt-6 flex gap-3">
+              <button
+                onClick={closeEdit}
+                className="flex-1 rounded-xl border bg-background py-3 text-base font-medium hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={saveEdit}
+                disabled={updateMutation.isPending}
+                className="flex-1 rounded-xl bg-primary py-3 text-base font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {updateMutation.isPending ? "Saving..." : "Save"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -250,6 +250,8 @@ export const adminUpdateCategory = createServerFn({ method: "POST" })
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     if (typeof d.id !== "string") throw new Error("Invalid category id");
+    const name = d.name === undefined ? undefined : String(d.name).trim();
+    if (name !== undefined && !name) throw new Error("Category name is required");
     const priority =
       d.priority === undefined ? undefined : d.priority === "" ? null : Number(d.priority);
     if (
@@ -261,6 +263,7 @@ export const adminUpdateCategory = createServerFn({ method: "POST" })
     }
     return {
       id: d.id,
+      name,
       priority,
       image_url: d.image_url === undefined ? undefined : d.image_url ? String(d.image_url) : null,
     };
@@ -268,6 +271,7 @@ export const adminUpdateCategory = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const admin = await getAdminClient();
     const updates = {
+      ...(data.name !== undefined && { name: data.name }),
       ...(data.priority !== undefined && { priority: data.priority }),
       ...(data.image_url !== undefined && { image_url: data.image_url }),
     };
@@ -308,6 +312,16 @@ export const adminUpdateSubcategory = createServerFn({ method: "POST" })
     const id = String(d.id || "").trim();
     if (!id) throw new Error("Subcategory ID is required");
     const updates: Record<string, unknown> = {};
+    if (d.name !== undefined) {
+      const n = String(d.name).trim();
+      if (!n) throw new Error("Subcategory name is required");
+      updates.name = n;
+    }
+    if (d.category_slug !== undefined) {
+      const cs = String(d.category_slug).trim();
+      if (!cs) throw new Error("Parent category is required");
+      updates.category_slug = cs;
+    }
     if (d.priority !== undefined) {
       const v = d.priority === "" || d.priority === null ? null : Number(d.priority);
       if (v !== null && (!Number.isInteger(v) || v < 1)) {
