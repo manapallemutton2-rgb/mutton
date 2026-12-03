@@ -49,7 +49,7 @@ export function BtPrinterButton() {
   if (!supported) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 no-print">
+    <div className="fixed bottom-4 left-4 z-40 no-print">
       {showLog && log && (
         <div className="mb-2 rounded-lg border bg-card p-3 text-xs shadow-lg max-w-[260px]">
           <div className="mb-1 flex items-center justify-between">
