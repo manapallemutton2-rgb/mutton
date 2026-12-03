@@ -1277,19 +1277,19 @@ function ItemSalesTab() {
       </div>
 
       {/* Category Summary Cards */}
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
         <div
-          className={`rounded-xl border-2 p-6 cursor-pointer transition ${category === "mutton" ? "border-red-500 bg-red-50" : "border-border bg-card hover:border-red-300"}`}
+          className={`rounded-xl border-2 p-4 sm:p-6 cursor-pointer transition ${category === "mutton" ? "border-red-500 bg-red-50" : "border-border bg-card hover:border-red-300"}`}
           onClick={() => setCategory(category === "mutton" ? "all" : "mutton")}
         >
-          <div className="flex items-center justify-between">
-            <span className="text-base font-semibold text-red-600">Mutton</span>
-            <span className="text-xs text-muted-foreground">{muttonStats.length} products</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-red-600 sm:text-base">Mutton</span>
+            <span className="text-[11px] text-muted-foreground">{muttonStats.length} products</span>
           </div>
-          <div className="mt-2 text-2xl font-bold text-red-600">
+          <div className="mt-2 break-all text-xl font-bold text-red-600 sm:text-2xl">
             INR {Math.round(muttonRevenue)}
           </div>
-          <div className="text-sm text-muted-foreground">
+          <div className="text-xs text-muted-foreground sm:text-sm">
             {muttonKg > 0 && (
               <>{muttonKg % 1 === 0 ? muttonKg.toFixed(0) : muttonKg.toFixed(1)} kg</>
             )}
@@ -1299,17 +1299,17 @@ function ItemSalesTab() {
           </div>
         </div>
         <div
-          className={`rounded-xl border-2 p-6 cursor-pointer transition ${category === "chicken" ? "border-amber-500 bg-amber-50" : "border-border bg-card hover:border-amber-300"}`}
+          className={`rounded-xl border-2 p-4 sm:p-6 cursor-pointer transition ${category === "chicken" ? "border-amber-500 bg-amber-50" : "border-border bg-card hover:border-amber-300"}`}
           onClick={() => setCategory(category === "chicken" ? "all" : "chicken")}
         >
-          <div className="flex items-center justify-between">
-            <span className="text-base font-semibold text-amber-600">Chicken</span>
-            <span className="text-xs text-muted-foreground">{chickenStats.length} products</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-amber-600 sm:text-base">Chicken</span>
+            <span className="text-[11px] text-muted-foreground">{chickenStats.length} products</span>
           </div>
-          <div className="mt-2 text-2xl font-bold text-amber-600">
+          <div className="mt-2 break-all text-xl font-bold text-amber-600 sm:text-2xl">
             INR {Math.round(chickenRevenue)}
           </div>
-          <div className="text-sm text-muted-foreground">
+          <div className="text-xs text-muted-foreground sm:text-sm">
             {chickenKg > 0 && (
               <>{chickenKg % 1 === 0 ? chickenKg.toFixed(0) : chickenKg.toFixed(1)} kg</>
             )}
@@ -1319,17 +1319,17 @@ function ItemSalesTab() {
           </div>
         </div>
         <div
-          className={`rounded-xl border-2 p-6 cursor-pointer transition ${category === "yabe" ? "border-blue-500 bg-blue-50" : "border-border bg-card hover:border-blue-300"}`}
+          className={`rounded-xl border-2 p-4 sm:p-6 cursor-pointer transition ${category === "yabe" ? "border-blue-500 bg-blue-50" : "border-border bg-card hover:border-blue-300"}`}
           onClick={() => setCategory(category === "yabe" ? "all" : "yabe")}
         >
-          <div className="flex items-center justify-between">
-            <span className="text-base font-semibold text-blue-600">Other</span>
-            <span className="text-xs text-muted-foreground">{otherStats.length} products</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-semibold text-blue-600 sm:text-base">Other</span>
+            <span className="text-[11px] text-muted-foreground">{otherStats.length} products</span>
           </div>
-          <div className="mt-2 text-2xl font-bold text-blue-600">
+          <div className="mt-2 break-all text-xl font-bold text-blue-600 sm:text-2xl">
             INR {Math.round(otherRevenue)}
           </div>
-          <div className="text-sm text-muted-foreground">
+          <div className="text-xs text-muted-foreground sm:text-sm">
             {otherKg > 0 && <>{otherKg % 1 === 0 ? otherKg.toFixed(0) : otherKg.toFixed(1)} kg</>}
             {otherKg > 0 && otherPcs > 0 && <span className="mx-1">/</span>}
             {otherPcs > 0 && <>{otherPcs} pcs</>}
@@ -1339,32 +1339,34 @@ function ItemSalesTab() {
       </div>
 
       {/* Overall Summary */}
-      <div className="grid gap-4 sm:grid-cols-4">
-        <div className="rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-2 text-base text-muted-foreground">
-            <Package className="h-5 w-5" /> Kg Sold
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-4">
+        <div className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
+            <Package className="h-5 w-5 shrink-0" /> Kg Sold
           </div>
-          <div className="mt-2 text-3xl font-bold">
+          <div className="mt-2 text-2xl font-bold sm:text-3xl">
             {totalKg % 1 === 0 ? totalKg.toFixed(0) : totalKg.toFixed(1)}
           </div>
         </div>
-        <div className="rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-2 text-base text-muted-foreground">
-            <Package className="h-5 w-5" /> Pcs Sold
+        <div className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
+            <Package className="h-5 w-5 shrink-0" /> Pcs Sold
           </div>
-          <div className="mt-2 text-3xl font-bold">{totalPcs}</div>
+          <div className="mt-2 text-2xl font-bold sm:text-3xl">{totalPcs}</div>
         </div>
-        <div className="rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-2 text-base text-muted-foreground">
-            <IndianRupee className="h-5 w-5" /> Total Revenue
+        <div className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
+            <IndianRupee className="h-5 w-5 shrink-0" /> Total Revenue
           </div>
-          <div className="mt-2 text-3xl font-bold">INR {Math.round(totalRevenue)}</div>
+          <div className="mt-2 break-all text-2xl font-bold sm:text-3xl">
+            INR {Math.round(totalRevenue)}
+          </div>
         </div>
-        <div className="rounded-xl border bg-card p-6">
-          <div className="flex items-center gap-2 text-base text-muted-foreground">
-            <BarChart3 className="h-5 w-5" /> Unique Products
+        <div className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
+            <BarChart3 className="h-5 w-5 shrink-0" /> Unique Products
           </div>
-          <div className="mt-2 text-3xl font-bold">{visibleStats.length}</div>
+          <div className="mt-2 text-2xl font-bold sm:text-3xl">{visibleStats.length}</div>
         </div>
       </div>
 
