@@ -2516,7 +2516,17 @@ function ProductsTab() {
   const [formError, setFormError] = useState("");
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [newPriority, setNewPriority] = useState("");
-  const [pendingPriorities, setPendingPriorities] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState<Product | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: "",
+    unit: "kg",
+    price: "",
+    stock: "",
+    category: "",
+    subcategory: "",
+    priority: "",
+  });
+  const [editError, setEditError] = useState("");
 
   const {
     data: products = [],
@@ -2722,16 +2732,74 @@ function ProductsTab() {
     },
   });
 
-  const updateName = (p: Product, newName: string) => {
-    if (newName.trim() && newName.trim() !== p.name) {
-      updateProductMutation.mutate({ id: p.id, updates: { name: newName.trim() } });
-    }
+  const openEdit = (p: Product) => {
+    setEditing(p);
+    setEditForm({
+      name: p.name,
+      unit: p.unit,
+      price: String(p.price),
+      stock: p.stock?.toString() ?? "",
+      category: p.category,
+      subcategory: p.subcategory ?? "",
+      priority: p.priority?.toString() ?? "",
+    });
+    setEditError("");
   };
 
-  const updateUnit = (p: Product, newUnit: string) => {
-    if (newUnit !== p.unit) {
-      updateProductMutation.mutate({ id: p.id, updates: { unit: newUnit } });
+  const closeEdit = () => {
+    setEditing(null);
+    setEditError("");
+  };
+
+  const saveEdit = () => {
+    if (!editing) return;
+    const nameVal = editForm.name.trim();
+    if (!nameVal) {
+      setEditError("Product name is required.");
+      return;
     }
+    const priceNum = Number(editForm.price);
+    if (!Number.isFinite(priceNum) || priceNum <= 0) {
+      setEditError("Price must be a number greater than 0.");
+      return;
+    }
+    let stockVal: number | null = null;
+    if (editForm.stock.trim() !== "") {
+      const s = Number(editForm.stock);
+      if (!Number.isFinite(s) || s < 0) {
+        setEditError("Stock must be 0 or more (empty = unlimited).");
+        return;
+      }
+      stockVal = s;
+    }
+    let priorityVal: number | null = null;
+    if (editForm.priority.trim() !== "") {
+      const n = Number(editForm.priority);
+      if (!Number.isInteger(n) || n < 1) {
+        setEditError("Priority must be a whole number (1 = first).");
+        return;
+      }
+      priorityVal = n;
+    }
+    // Drop subcategory if it no longer belongs to the selected category.
+    const subValid = subcategories.some(
+      (s) => s.category_slug === editForm.category && s.slug === editForm.subcategory,
+    );
+    updateProductMutation.mutate(
+      {
+        id: editing.id,
+        updates: {
+          name: nameVal,
+          unit: editForm.unit,
+          price: priceNum,
+          stock: stockVal,
+          category: editForm.category,
+          subcategory: subValid ? editForm.subcategory : null,
+          priority: priorityVal,
+        },
+      },
+      { onSuccess: () => closeEdit() },
+    );
   };
 
   const updateImageMutation = useMutation({
@@ -3024,137 +3092,21 @@ function ProductsTab() {
                     </div>
                   )}
                 </td>
+                <td className="p-3 font-medium">{p.name}</td>
                 <td className="p-3">
-                  <input
-                    defaultValue={p.name}
-                    onBlur={(e) => updateName(p, e.target.value)}
-                    className="w-full min-w-[120px] rounded-xl border bg-background px-3 py-2 text-base"
-                  />
+                  {categoryOptions.find((c) => c.slug === p.category)?.name || p.category}
                 </td>
                 <td className="p-3">
-                  <select
-                    defaultValue={p.category}
-                    onChange={(e) =>
-                      updateProductMutation.mutate({
-                        id: p.id,
-                        updates: { category: e.target.value },
-                      })
-                    }
-                    className="rounded-xl border bg-background px-3 py-2 text-base"
-                  >
-                    {categoryOptions.map((item) => (
-                      <option key={item.slug} value={item.slug}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
+                  {p.subcategory
+                    ? subcategories.find(
+                        (s) => s.category_slug === p.category && s.slug === p.subcategory,
+                      )?.name || p.subcategory
+                    : "—"}
                 </td>
-                <td className="p-3">
-                  <select
-                    defaultValue={p.subcategory || ""}
-                    onChange={(e) =>
-                      updateProductMutation.mutate({
-                        id: p.id,
-                        updates: { subcategory: e.target.value || null },
-                      })
-                    }
-                    className="rounded-xl border bg-background px-3 py-2 text-base"
-                  >
-                    <option value="">No subcategory</option>
-                    {subcategories
-                      .filter((item) => item.category_slug === p.category)
-                      .map((item) => (
-                        <option key={item.slug} value={item.slug}>
-                          {item.name}
-                        </option>
-                      ))}
-                  </select>
-                </td>
-                <td className="p-3">
-                  <select
-                    defaultValue={p.unit}
-                    onChange={(e) => updateUnit(p, e.target.value)}
-                    className="rounded-xl border bg-background px-3 py-2 text-base"
-                  >
-                    <option value="kg">kg</option>
-                    <option value="dozen">dozen</option>
-                    <option value="piece">piece</option>
-                    <option value="tray">Tray (30)</option>
-                  </select>
-                </td>
-                <td className="p-3">
-                  <input
-                    defaultValue={p.price}
-                    onBlur={(e) => updatePrice(p, e.target.value)}
-                    type="number"
-                    className="w-28 rounded-xl border bg-background px-3 py-2 text-base"
-                  />
-                </td>
-                <td className="p-3">
-                  <input
-                    defaultValue={p.stock ?? ""}
-                    onBlur={(e) => {
-                      const v = e.target.value.trim();
-                      if (v === "" || v === p.stock?.toString()) return;
-                      const num = Number(v);
-                      if (v !== "" && (isNaN(num) || num < 0)) return;
-                      updateProductMutation.mutate({
-                        id: p.id,
-                        updates: { stock: v === "" ? null : num },
-                      });
-                    }}
-                    placeholder="Unlimited"
-                    type="text"
-                    inputMode="decimal"
-                    className="w-28 rounded-xl border bg-background px-3 py-2 text-base"
-                  />
-                </td>
-                {filterCategory !== "all" && (
-                  <td className="p-3">
-                    <div className="flex items-center gap-1">
-                      <input
-                        defaultValue={p.priority ?? ""}
-                        onChange={(e) => {
-                          setPendingPriorities((s) => ({ ...s, [p.id]: e.target.value }));
-                        }}
-                        placeholder="-"
-                        type="number"
-                        min="1"
-                        className="w-20 rounded-xl border bg-background px-3 py-2 text-base"
-                      />
-                      {(pendingPriorities[p.id] !== undefined ||
-                        pendingPriorities[p.id] !== (p.priority?.toString() ?? "")) &&
-                        (() => {
-                          const v = (pendingPriorities[p.id] ?? "").trim();
-                          const current = p.priority?.toString() ?? "";
-                          const changed = v !== current;
-                          if (!changed) return null;
-                          const num = Number(v);
-                          const valid = v === "" || (num >= 1 && Number.isInteger(num));
-                          return (
-                            <button
-                              onClick={() => {
-                                if (!valid) return;
-                                updateProductMutation.mutate({
-                                  id: p.id,
-                                  updates: { priority: v === "" ? null : num },
-                                });
-                                setPendingPriorities((s) => {
-                                  const next = { ...s };
-                                  delete next[p.id];
-                                  return next;
-                                });
-                              }}
-                              disabled={!valid}
-                              className="rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
-                            >
-                              Save
-                            </button>
-                          );
-                        })()}
-                    </div>
-                  </td>
-                )}
+                <td className="p-3">{p.unit}</td>
+                <td className="p-3 font-medium">INR {p.price}</td>
+                <td className="p-3">{p.stock ?? "Unlimited"}</td>
+                {filterCategory !== "all" && <td className="p-3">{p.priority ?? "Auto"}</td>}
                 <td className="p-3">
                   <button
                     onClick={() => toggle(p)}
@@ -3195,12 +3147,20 @@ function ProductsTab() {
                   </div>
                 </td>
                 <td className="p-3 text-right">
-                  <button
-                    onClick={() => del(p)}
-                    className="text-destructive hover:underline text-sm font-medium px-2 py-2"
-                  >
-                    Delete
-                  </button>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      onClick={() => openEdit(p)}
+                      className="rounded-xl border bg-background px-3 py-2 text-sm font-medium text-foreground hover:bg-muted"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      onClick={() => del(p)}
+                      className="text-destructive hover:underline text-sm font-medium px-2 py-2"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -3226,11 +3186,7 @@ function ProductsTab() {
                 </div>
               )}
               <div className="min-w-0 flex-1">
-                <input
-                  defaultValue={p.name}
-                  onBlur={(e) => updateName(p, e.target.value)}
-                  className="w-full rounded-lg border bg-background px-3 py-2 text-base font-semibold"
-                />
+                <p className="text-base font-semibold break-words">{p.name}</p>
                 <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
                     {p.category.charAt(0).toUpperCase() + p.category.slice(1)}
@@ -3253,35 +3209,13 @@ function ProductsTab() {
                 <label className="block text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-1">
                   Price (INR)
                 </label>
-                <input
-                  defaultValue={p.price}
-                  onBlur={(e) => updatePrice(p, e.target.value)}
-                  type="number"
-                  className="w-full rounded bg-background px-2 py-1.5 text-base font-medium text-right"
-                  placeholder="0"
-                />
+                <p className="text-base font-semibold text-right">{p.price}</p>
               </div>
               <div className="rounded-lg bg-muted/50 p-3">
                 <label className="block text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-1">
                   Stock
                 </label>
-                <input
-                  defaultValue={p.stock ?? ""}
-                  onBlur={(e) => {
-                    const v = e.target.value.trim();
-                    if (v === "" || v === p.stock?.toString()) return;
-                    const num = Number(v);
-                    if (v !== "" && (isNaN(num) || num < 0)) return;
-                    updateProductMutation.mutate({
-                      id: p.id,
-                      updates: { stock: v === "" ? null : num },
-                    });
-                  }}
-                  placeholder="Unlimited"
-                  type="text"
-                  inputMode="decimal"
-                  className="w-full rounded bg-background px-2 py-1.5 text-base font-medium text-right"
-                />
+                <p className="text-base font-semibold text-right">{p.stock ?? "Unlimited"}</p>
               </div>
             </div>
 
@@ -3291,67 +3225,21 @@ function ProductsTab() {
                 <label className="block text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-1">
                   Display Priority (1 = First)
                 </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    defaultValue={p.priority ?? ""}
-                    onChange={(e) => {
-                      setPendingPriorities((s) => ({ ...s, [p.id]: e.target.value }));
-                    }}
-                    placeholder="Auto"
-                    type="number"
-                    min="1"
-                    className="flex-1 rounded bg-background px-2 py-1.5 text-base font-medium text-center"
-                  />
-                  {(() => {
-                    const v = (pendingPriorities[p.id] ?? "").trim();
-                    const current = p.priority?.toString() ?? "";
-                    const changed = v !== current;
-                    if (!changed) return null;
-                    const num = Number(v);
-                    const valid = v === "" || (num >= 1 && Number.isInteger(num));
-                    return (
-                      <button
-                        onClick={() => {
-                          if (!valid) return;
-                          updateProductMutation.mutate({
-                            id: p.id,
-                            updates: { priority: v === "" ? null : num },
-                          });
-                          setPendingPriorities((s) => {
-                            const next = { ...s };
-                            delete next[p.id];
-                            return next;
-                          });
-                        }}
-                        disabled={!valid}
-                        className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
-                      >
-                        Save
-                      </button>
-                    );
-                  })()}
-                </div>
+                <p className="text-base font-semibold text-right">{p.priority ?? "Auto"}</p>
               </div>
             )}
 
-            {/* Category Selector */}
+            {/* Category */}
             <div className="mb-3">
               <label className="block text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-1">
                 Category
               </label>
-              <select
-                defaultValue={p.category}
-                onChange={(e) =>
-                  updateProductMutation.mutate({ id: p.id, updates: { category: e.target.value } })
-                }
-                className="w-full rounded-lg border bg-background px-3 py-2 text-sm"
-              >
-                {categoryOptions.map((item) => (
-                  <option key={item.slug} value={item.slug}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
+              <p className="text-sm font-medium">
+                {categoryOptions.find((c) => c.slug === p.category)?.name || p.category}
+                {p.subcategory
+                  ? ` · ${subcategories.find((s) => s.category_slug === p.category && s.slug === p.subcategory)?.name || p.subcategory}`
+                  : ""}
+              </p>
             </div>
 
             {/* Image Upload */}
@@ -3405,6 +3293,12 @@ function ProductsTab() {
             {/* Action Buttons */}
             <div className="flex flex-wrap gap-2 border-t pt-3">
               <button
+                onClick={() => openEdit(p)}
+                className="flex-1 min-w-[100px] rounded-lg border bg-background px-3 py-2 text-sm font-semibold hover:bg-muted"
+              >
+                Edit
+              </button>
+              <button
                 onClick={() => toggle(p)}
                 className={`flex-1 min-w-[100px] rounded-lg px-3 py-2 text-sm font-semibold ${p.active ? "bg-green-100 text-green-800" : "bg-gray-200 text-gray-700"}`}
               >
@@ -3420,6 +3314,188 @@ function ProductsTab() {
           </div>
         ))}
       </div>
+
+      {/* Edit Product Popup */}
+      {editing && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={closeEdit}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit product"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold">Edit Product</h3>
+              <button
+                onClick={closeEdit}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            {editing.image_url && (
+              <img
+                src={editing.image_url}
+                alt={editing.name}
+                className="mb-4 h-28 w-28 rounded-xl border object-cover"
+              />
+            )}
+
+            {editError && (
+              <p className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {editError}
+              </p>
+            )}
+
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Product Name
+                </label>
+                <input
+                  value={editForm.name}
+                  onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Price (INR)
+                  </label>
+                  <input
+                    value={editForm.price}
+                    onChange={(e) => setEditForm((f) => ({ ...f, price: e.target.value }))}
+                    type="number"
+                    min="1"
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Stock (empty = unlimited)
+                  </label>
+                  <input
+                    value={editForm.stock}
+                    onChange={(e) => setEditForm((f) => ({ ...f, stock: e.target.value }))}
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="Unlimited"
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Unit
+                  </label>
+                  <select
+                    value={editForm.unit}
+                    onChange={(e) => setEditForm((f) => ({ ...f, unit: e.target.value }))}
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  >
+                    <option value="kg">kg</option>
+                    <option value="dozen">dozen</option>
+                    <option value="piece">piece</option>
+                    <option value="tray">Tray (30)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Category
+                  </label>
+                  <select
+                    value={editForm.category}
+                    onChange={(e) =>
+                      setEditForm((f) => ({
+                        ...f,
+                        category: e.target.value,
+                        subcategory: "",
+                      }))
+                    }
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  >
+                    {categoryOptions.map((item) => (
+                      <option key={item.slug} value={item.slug}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Subcategory
+                  </label>
+                  <select
+                    value={editForm.subcategory}
+                    onChange={(e) =>
+                      setEditForm((f) => ({ ...f, subcategory: e.target.value }))
+                    }
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  >
+                    <option value="">No subcategory</option>
+                    {subcategories
+                      .filter((item) => item.category_slug === editForm.category)
+                      .map((item) => (
+                        <option key={item.slug} value={item.slug}>
+                          {item.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Priority (1 = first, empty = auto)
+                  </label>
+                  <input
+                    value={editForm.priority}
+                    onChange={(e) => setEditForm((f) => ({ ...f, priority: e.target.value }))}
+                    type="number"
+                    min="1"
+                    placeholder="Auto"
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex gap-3">
+              <button
+                onClick={closeEdit}
+                className="flex-1 rounded-xl border bg-background py-3 text-base font-medium hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={saveEdit}
+                disabled={updateProductMutation.isPending}
+                className="flex-1 rounded-xl bg-primary py-3 text-base font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {updateProductMutation.isPending ? "Saving..." : "Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
