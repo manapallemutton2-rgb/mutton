@@ -20,6 +20,7 @@ import {
   Package,
   ArrowUpDown,
   Calendar,
+  Search,
 } from "lucide-react";
 import {
   BarChart,
@@ -2570,6 +2571,8 @@ function ProductsTab() {
   const [formError, setFormError] = useState("");
   const [adding, setAdding] = useState(false);
   const [filterCategory, setFilterCategory] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
   const [newPriority, setNewPriority] = useState("");
   const [editing, setEditing] = useState<Product | null>(null);
   const [editForm, setEditForm] = useState({
@@ -2635,8 +2638,14 @@ function ProductsTab() {
     retry: 1,
   });
 
-  const filteredProducts =
-    filterCategory === "all" ? products : products.filter((p) => p.category === filterCategory);
+  const filteredProducts = products
+    .filter((p) => filterCategory === "all" || p.category === filterCategory)
+    .filter((p) =>
+      statusFilter === "all" ? true : statusFilter === "active" ? p.active : !p.active,
+    )
+    .filter((p) =>
+      searchQuery.trim() ? p.name.toLowerCase().includes(searchQuery.trim().toLowerCase()) : true,
+    );
 
   const categoryOptions = categories.map((item) => ({ slug: item.slug, name: item.name }));
 
@@ -2997,6 +3006,39 @@ function ProductsTab() {
         >
           + Add Product
         </button>
+        <div className="relative min-w-[180px] flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search products..."
+            className="w-full rounded-xl border bg-background py-3 pl-9 pr-3 text-base"
+          />
+        </div>
+        <div className="flex gap-1 rounded-xl border bg-card p-1">
+          {(
+            [
+              { value: "all", label: "All" },
+              { value: "active", label: "Active" },
+              { value: "inactive", label: "Inactive" },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.value}
+              onClick={() => setStatusFilter(f.value)}
+              className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
+                statusFilter === f.value
+                  ? f.value === "inactive"
+                    ? "bg-destructive text-destructive-foreground"
+                    : "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
         {categoryOptions.length === 0 && (
           <p className="text-sm text-red-600">
             No categories found — add one in the Categories tab before adding products.
@@ -3022,7 +3064,11 @@ function ProductsTab() {
       </div>
 
       {/* Desktop Table */}
-      <div className="hidden overflow-x-auto rounded-xl border bg-card md:block">
+      <div
+        className={`overflow-x-auto rounded-xl border bg-card md:block ${
+          filteredProducts.length > 0 ? "block" : "hidden"
+        }`}
+      >
         <table className="w-full text-base">
           <thead className="bg-muted text-left">
             <tr>
@@ -3277,6 +3323,30 @@ function ProductsTab() {
           </div>
         ))}
       </div>
+
+      {filteredProducts.length === 0 && (
+        <div className="rounded-xl border bg-card p-8 text-center">
+          <p className="text-base font-medium text-muted-foreground">No products found</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {searchQuery
+              ? `Nothing matches "${searchQuery}"`
+              : statusFilter !== "all"
+                ? `No ${statusFilter} products`
+                : "Try a different category filter"}
+          </p>
+          {(searchQuery || statusFilter !== "all") && (
+            <button
+              onClick={() => {
+                setSearchQuery("");
+                setStatusFilter("all");
+              }}
+              className="mt-4 rounded-xl border bg-background px-5 py-2.5 text-sm font-medium hover:bg-muted"
+            >
+              Clear search & filters
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Add Product Popup */}
       {adding && (
