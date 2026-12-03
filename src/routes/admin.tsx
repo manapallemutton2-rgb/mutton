@@ -2514,6 +2514,7 @@ function ProductsTab() {
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [uploadingNew, setUploadingNew] = useState(false);
   const [formError, setFormError] = useState("");
+  const [adding, setAdding] = useState(false);
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [newPriority, setNewPriority] = useState("");
   const [editing, setEditing] = useState<Product | null>(null);
@@ -2650,6 +2651,7 @@ function ProductsTab() {
       setImageUrl("");
       setNewPriority("");
       setFormError("");
+      setAdding(false);
       queryClient.invalidateQueries({ queryKey: ["admin", "products"] });
       queryClient.invalidateQueries({ queryKey: ["products", "active"] });
     },
@@ -2924,122 +2926,22 @@ function ProductsTab() {
           until categories load.
         </div>
       )}
-      {formError && (
-        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
-          {formError}
-        </div>
-      )}
-      <form
-        onSubmit={add}
-        className="mb-5 grid gap-3 rounded-xl border bg-card p-4 sm:p-6 sm:grid-cols-2 lg:grid-cols-8"
-      >
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Product name"
-          className="rounded-xl border bg-background px-4 py-4 text-base"
-        />
-        <select
-          value={category}
-          onChange={(e) => {
-            setCategory(e.target.value);
-            setNewPriority("");
-            setSubcategory("");
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        <button
+          onClick={() => {
+            setFormError("");
+            setAdding(true);
           }}
-          required
-          className="rounded-xl border bg-background px-4 py-4 text-base"
+          className="rounded-xl bg-primary px-6 py-3.5 text-base font-semibold text-primary-foreground shadow-sm hover:opacity-90 active:scale-[0.98]"
         >
-          <option value="" disabled>
-            Select category
-          </option>
-          {categoryOptions.map((item) => (
-            <option key={item.slug} value={item.slug}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-        <select
-          value={subcategory}
-          onChange={(e) => setSubcategory(e.target.value)}
-          disabled={subcategoryOptions.length === 0}
-          className="rounded-xl border bg-background px-4 py-4 text-base"
-        >
-          <option value="">
-            {subcategoryOptions.length ? "Select subcategory (optional)" : "No subcategories"}
-          </option>
-          {subcategoryOptions.map((item) => (
-            <option key={item.slug} value={item.slug}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-        <select
-          value={unit}
-          onChange={(e) => setUnit(e.target.value)}
-          className="rounded-xl border bg-background px-4 py-4 text-base"
-        >
-          <option value="kg">kg</option>
-          <option value="dozen">dozen</option>
-          <option value="piece">piece</option>
-          <option value="tray">Tray (30)</option>
-        </select>
-        <input
-          value={price}
-          onChange={(e) => setPrice(e.target.value)}
-          placeholder="Price (INR)"
-          type="number"
-          className="rounded-xl border bg-background px-4 py-4 text-base"
-        />
-        <input
-          value={stock}
-          onChange={(e) => setStock(e.target.value)}
-          placeholder="Stock (empty = unlimited)"
-          type="text"
-          inputMode="decimal"
-          className="rounded-xl border bg-background px-4 py-4 text-base"
-        />
-        {category && (
-          <input
-            value={newPriority}
-            onChange={(e) => setNewPriority(e.target.value)}
-            placeholder={`Priority in ${categoryOptions.find((c) => c.slug === category)?.name || category} (1 = first)`}
-            type="number"
-            min="1"
-            className="rounded-xl border bg-background px-4 py-4 text-base"
-          />
-        )}
-        <input
-          value={imageUrl}
-          onChange={(e) => setImageUrl(e.target.value)}
-          placeholder="Image URL (optional)"
-          type="url"
-          className="rounded-xl border bg-background px-4 py-4 text-base"
-        />
-        <label className="flex cursor-pointer items-center justify-center rounded-xl border bg-background px-4 py-4 text-base font-medium hover:bg-muted">
-          <input
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) uploadNewProductImage(file);
-              e.target.value = "";
-            }}
-          />
-          {uploadingNew ? "Uploading..." : imageUrl ? "Replace upload" : "Upload image"}
-        </label>
+          + Add Product
+        </button>
         {categoryOptions.length === 0 && (
-          <p className="text-sm text-red-600 sm:col-span-2 lg:col-span-8">
+          <p className="text-sm text-red-600">
             No categories found — add one in the Categories tab before adding products.
           </p>
         )}
-        <button
-          disabled={addMutation.isPending || uploadingNew}
-          className="rounded-xl bg-primary py-4 text-base font-medium text-primary-foreground disabled:opacity-50"
-        >
-          {addMutation.isPending ? "Adding..." : "Add Product"}
-        </button>
-      </form>
+      </div>
 
       {/* Category Filter Tabs */}
       <div className="mb-4 flex flex-wrap gap-2">
@@ -3314,6 +3216,234 @@ function ProductsTab() {
           </div>
         ))}
       </div>
+
+      {/* Add Product Popup */}
+      {adding && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={() => setAdding(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add product"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold">Add Product</h3>
+              <button
+                onClick={() => setAdding(false)}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            {formError && (
+              <p className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {formError}
+              </p>
+            )}
+
+            {categoryOptions.length === 0 && (
+              <p className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                No categories found — add one in the Categories tab first.
+              </p>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                add(e);
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Product Name
+                </label>
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Product name"
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Price (INR)
+                  </label>
+                  <input
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    placeholder="Price"
+                    type="number"
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Stock (empty = unlimited)
+                  </label>
+                  <input
+                    value={stock}
+                    onChange={(e) => setStock(e.target.value)}
+                    placeholder="Unlimited"
+                    type="text"
+                    inputMode="decimal"
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Unit
+                  </label>
+                  <select
+                    value={unit}
+                    onChange={(e) => setUnit(e.target.value)}
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  >
+                    <option value="kg">kg</option>
+                    <option value="dozen">dozen</option>
+                    <option value="piece">piece</option>
+                    <option value="tray">Tray (30)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Category
+                  </label>
+                  <select
+                    value={category}
+                    onChange={(e) => {
+                      setCategory(e.target.value);
+                      setNewPriority("");
+                      setSubcategory("");
+                    }}
+                    required
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  >
+                    <option value="" disabled>
+                      Select category
+                    </option>
+                    {categoryOptions.map((item) => (
+                      <option key={item.slug} value={item.slug}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Subcategory (optional)
+                  </label>
+                  <select
+                    value={subcategory}
+                    onChange={(e) => setSubcategory(e.target.value)}
+                    disabled={subcategoryOptions.length === 0}
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  >
+                    <option value="">
+                      {subcategoryOptions.length
+                        ? "Select subcategory"
+                        : "No subcategories"}
+                    </option>
+                    {subcategoryOptions.map((item) => (
+                      <option key={item.slug} value={item.slug}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                    Priority (1 = first, empty = auto)
+                  </label>
+                  <input
+                    value={newPriority}
+                    onChange={(e) => setNewPriority(e.target.value)}
+                    placeholder="Auto"
+                    type="number"
+                    min="1"
+                    className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Image URL (optional)
+                </label>
+                <input
+                  value={imageUrl}
+                  onChange={(e) => setImageUrl(e.target.value)}
+                  placeholder="https://..."
+                  type="url"
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+                <label className="mt-2 flex cursor-pointer items-center justify-center gap-2 rounded-xl border bg-background px-4 py-3 text-sm font-medium hover:bg-muted">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) uploadNewProductImage(file);
+                      e.target.value = "";
+                    }}
+                  />
+                  {uploadingNew
+                    ? "Uploading..."
+                    : imageUrl
+                      ? "Replace uploaded image"
+                      : "Upload image from device"}
+                </label>
+                {imageUrl && (
+                  <img
+                    src={imageUrl}
+                    alt="Preview"
+                    className="mt-3 h-24 w-24 rounded-xl border object-cover"
+                  />
+                )}
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAdding(false)}
+                  className="flex-1 rounded-xl border bg-background py-3 text-base font-medium hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={addMutation.isPending || uploadingNew}
+                  className="flex-1 rounded-xl bg-primary py-3 text-base font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  {addMutation.isPending ? "Adding..." : "Add Product"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Edit Product Popup */}
       {editing && (
