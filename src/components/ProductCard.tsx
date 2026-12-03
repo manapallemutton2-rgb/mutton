@@ -1,0 +1,217 @@
+import { useState } from "react";
+import { Minus, Plus } from "lucide-react";
+import { addToCart, getCart } from "@/lib/cart";
+import { getCategorySizeOptions } from "@/lib/product-sizes";
+
+export type CardProduct = {
+  id: string;
+  name: string;
+  unit: string;
+  price: number;
+  stock?: number | null;
+  image_url?: string | null;
+  description?: string | null;
+  category?: string;
+  subcategory?: string | null;
+};
+
+function unitLabel(unit: string) {
+  if (unit === "kg") return "kg";
+  if (unit === "tray") return "Tray";
+  if (unit === "dozen") return "Dozen";
+  return unit;
+}
+
+export function ProductCard({
+  product: p,
+  categorySlug,
+  ordersOpen,
+  onOrdersClosed,
+  cartTick,
+}: {
+  product: CardProduct;
+  categorySlug: string;
+  ordersOpen: boolean;
+  onOrdersClosed?: () => void;
+  cartTick?: number;
+}) {
+  const hasSizes = p.unit === "kg";
+  const sizes = hasSizes
+    ? getCategorySizeOptions(categorySlug, p.name)
+    : [{ label: p.unit, multiplier: 1 }];
+
+  const [selected, setSelected] = useState<string>(sizes[0]?.label ?? p.unit);
+  const [qty, setQty] = useState(1);
+  const [addedMsg, setAddedMsg] = useState("");
+
+  // Keep selection valid if sizes change.
+  const current = sizes.find((s) => s.label === selected) ?? sizes[0];
+  const multiplier = hasSizes ? current.multiplier : 1;
+  const unitPrice = hasSizes ? Math.round(Number(p.price) * multiplier) : Math.round(Number(p.price));
+  const total = unitPrice * qty;
+
+  // how many total added for this product (across sizes) - re-rendered via cartTick
+  void cartTick;
+  const inCartCount = getCart()
+    .filter((c) => c.product_id === p.id)
+    .reduce((s, c) => s + c.quantity, 0);
+
+  const sizeLabel = hasSizes ? current.label : p.unit;
+  const sizeMultiplier = hasSizes ? multiplier : 1;
+  const inCartForSize = getCart()
+    .filter((c) => c.product_id === p.id && c.unit === sizeLabel)
+    .reduce((s, c) => s + c.quantity, 0);
+  const cartKg = inCartForSize * sizeMultiplier + (hasSizes ? qty * sizeMultiplier : qty);
+  const outOfStock = p.stock != null && inCartForSize * sizeMultiplier >= p.stock;
+  const wouldExceed = p.stock != null && cartKg > p.stock;
+
+  const changeQty = (delta: number) => {
+    setQty((q) => Math.max(1, q + delta));
+    setAddedMsg("");
+  };
+
+  const add = () => {
+    if (!ordersOpen) {
+      onOrdersClosed?.();
+      return;
+    }
+    if (outOfStock || wouldExceed) return;
+    addToCart({ product_id: p.id, name: p.name, unit: sizeLabel, price: unitPrice }, qty);
+    setAddedMsg(`Added ${qty}${hasSizes ? " × " + sizeLabel : ""}`);
+    setTimeout(() => setAddedMsg(""), 1500);
+  };
+
+  return (
+    <div className="group flex h-full flex-col overflow-hidden rounded-xl border bg-card shadow-sm transition hover:shadow-md">
+      {/* Image */}
+      <div className="relative aspect-square shrink-0 overflow-hidden">
+        {p.image_url ? (
+          <img
+            src={p.image_url}
+            alt={p.name}
+            className="h-full w-full object-cover transition duration-500 group-hover:scale-110"
+            loading="lazy"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center bg-muted text-xs text-muted-foreground">
+            No Image
+          </div>
+        )}
+        {inCartCount > 0 && (
+          <span className="absolute right-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-green-600 px-1.5 text-xs font-bold text-white ring-2 ring-white">
+            {inCartCount}
+          </span>
+        )}
+      </div>
+
+      {/* Info */}
+      <div className="flex flex-1 flex-col p-3">
+        <h3 className="text-sm font-semibold leading-tight sm:text-base">{p.name}</h3>
+
+        {p.description && (
+          <p className="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">
+            {p.description}
+          </p>
+        )}
+
+        {/* per kg clearly visible on top of price */}
+        <div className="mt-auto pt-2">
+          <div className="mb-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              per {hasSizes ? "kg" : unitLabel(p.unit)}
+            </p>
+            <span className="text-base font-bold text-primary sm:text-lg">
+              INR {hasSizes ? Math.round(Number(p.price)) : Math.round(Number(p.price))}
+            </span>
+          </div>
+
+          {/* Size selection for kg items */}
+          {hasSizes && sizes.length > 1 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {sizes.map((s) => {
+                const active = s.label === current.label;
+                return (
+                  <button
+                    key={s.label}
+                    onClick={() => {
+                      setSelected(s.label);
+                      setAddedMsg("");
+                    }}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border bg-background hover:border-primary/50"
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* selected size + price for it */}
+          {hasSizes && (
+            <p className="mb-2 text-xs text-muted-foreground">
+              {current.label} · INR {unitPrice}
+            </p>
+          )}
+
+          {/* Quantity stepper */}
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-muted-foreground">Qty</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => changeQty(-1)}
+                aria-label="Decrease quantity"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-border transition hover:border-primary active:scale-90"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-[1.75rem] text-center text-sm font-bold">{qty}</span>
+              <button
+                onClick={() => changeQty(1)}
+                aria-label="Increase quantity"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-border transition hover:border-primary active:scale-90"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* total for selection */}
+          <div className="mb-2 flex items-center justify-between rounded-lg bg-muted/50 px-2.5 py-1.5 text-xs">
+            <span className="text-muted-foreground">Total</span>
+            <span className="font-bold">INR {total}</span>
+          </div>
+
+          {/* Add to Cart */}
+          {ordersOpen ? (
+            <button
+              onClick={add}
+              disabled={outOfStock || wouldExceed}
+              className={`w-full rounded-lg px-3 py-2 text-xs font-semibold transition active:scale-[0.98] ${
+                outOfStock || wouldExceed
+                  ? "bg-gray-200 text-gray-400"
+                  : "bg-primary text-primary-foreground hover:opacity-90"
+              }`}
+            >
+              {outOfStock || wouldExceed ? "Out of stock" : `Add to Cart`}
+            </button>
+          ) : (
+            <button
+              onClick={() => onOrdersClosed?.()}
+              className="w-full rounded-lg bg-gray-200 px-3 py-2 text-xs font-semibold text-gray-400"
+            >
+              Closed
+            </button>
+          )}
+
+          {addedMsg && (
+            <p className="mt-1.5 text-center text-[11px] font-medium text-green-600">{addedMsg}</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -7,7 +7,7 @@ import { getPhone, getRole } from "@/lib/session";
 import { addToCart, getCart } from "@/lib/cart";
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
-import { AddToCartPopup } from "@/components/AddToCartPopup";
+import { ProductCard } from "@/components/ProductCard";
 
 type Product = {
   id: string;
@@ -73,7 +73,6 @@ function CategoryPage() {
   const { category } = Route.useParams();
   const navigate = useNavigate();
   const [added, setAdded] = useState<string | null>(null);
-  const [openProduct, setOpenProduct] = useState<Product | null>(null);
   const [cartTick, setCartTick] = useState(0);
   const [search, setSearch] = useState("");
   const [showClosedPopup, setShowClosedPopup] = useState(false);
@@ -439,104 +438,27 @@ function CategoryPage() {
           )
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-            {filtered.map((p, idx) => {
-              const sizes = hasSizes(p) ? getCategorySizeOptions(categorySlug, p.name) : null;
-              return (
-                <div key={p.id} className="contents">
-                  {p.subcategory &&
-                    (idx === 0 || filtered[idx - 1]?.subcategory !== p.subcategory) && (
-                      <h2 className="col-span-full mt-3 border-b pb-2 text-lg font-bold text-primary first:mt-0">
-                        {publicSubcategories.find((item) => item.slug === p.subcategory)?.name ||
-                          p.subcategory}
-                      </h2>
-                    )}
-                  <div
-                    className={`animate-slide-up stagger-${Math.min(idx + 1, 6)} group flex flex-col overflow-hidden rounded-xl border bg-card shadow-sm transition hover:shadow-md`}
-                  >
-                    {/* Image */}
-                    <div className="relative aspect-square shrink-0 overflow-hidden">
-                      {p.image_url ? (
-                        <img
-                          src={p.image_url}
-                          alt={p.name}
-                          className="h-full w-full object-cover transition duration-500 group-hover:scale-110"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-muted text-xs text-muted-foreground">
-                          No Image
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Info */}
-                    <div className="flex flex-1 flex-col p-3">
-                      <h3 className="text-sm font-semibold leading-tight sm:text-base">{p.name}</h3>
-
-                        {p.description && (
-                          <p className="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">
-                            {p.description}
-                          </p>
-                        )}
-
-                        {/* Single + button with count; opens popup */}
-                        <div className="mt-auto pt-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="text-[10px] text-muted-foreground">
-                                per {p.unit === "kg" ? "kg" : p.unit === "tray" ? "Tray" : p.unit === "dozen" ? "Dozen" : p.unit}
-                              </p>
-                              <span className="text-sm font-bold text-primary">
-                                INR {Math.round(Number(p.price))}
-                              </span>
-                            </div>
-                            {(() => {
-                              const inCartCount = getCart()
-                                .filter((c) => c.product_id === p.id)
-                                .reduce((s, c) => s + c.quantity, 0);
-                              return (
-                                <button
-                                  onClick={() => {
-                                    if (!ordersOpen) {
-                                      setShowClosedPopup(true);
-                                      return;
-                                    }
-                                    setOpenProduct(p);
-                                  }}
-                                  disabled={!ordersOpen}
-                                  aria-label={`Add ${p.name}`}
-                                  className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition active:scale-90 ${
-                                    inCartCount > 0
-                                      ? "bg-green-600 text-white"
-                                      : "bg-primary text-primary-foreground"
-                                  } ${!ordersOpen ? "bg-gray-200 text-gray-400" : ""}`}
-                                >
-                                  <Plus className="h-5 w-5" />
-                                  {inCartCount > 0 && (
-                                    <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white ring-2 ring-card">
-                                      {inCartCount}
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })()}
-                          </div>
-                        </div>
-                    </div>
-                  </div>
+            {filtered.map((p, idx) => (
+              <div key={p.id} className="contents">
+                {p.subcategory &&
+                  (idx === 0 || filtered[idx - 1]?.subcategory !== p.subcategory) && (
+                    <h2 className="col-span-full mt-3 border-b pb-2 text-lg font-bold text-primary first:mt-0">
+                      {publicSubcategories.find((item) => item.slug === p.subcategory)?.name ||
+                        p.subcategory}
+                    </h2>
+                  )}
+                <div className={`animate-slide-up stagger-${Math.min(idx + 1, 6)}`}>
+                  <ProductCard
+                    product={p}
+                    categorySlug={category}
+                    ordersOpen={ordersOpen}
+                    onOrdersClosed={() => setShowClosedPopup(true)}
+                    cartTick={cartTick}
+                  />
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
-        )}
-        {openProduct && (
-          <AddToCartPopup
-            product={openProduct}
-            categorySlug={category}
-            ordersOpen={ordersOpen}
-            onClose={() => setOpenProduct(null)}
-            onOrdersClosed={() => setShowClosedPopup(true)}
-          />
         )}
       </main>
     </div>
