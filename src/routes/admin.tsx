@@ -3065,8 +3065,8 @@ function ProductsTab() {
 
       {/* Desktop Table */}
       <div
-        className={`overflow-x-auto rounded-xl border bg-card md:block ${
-          filteredProducts.length > 0 ? "block" : "hidden"
+        className={`overflow-x-auto rounded-xl border bg-card ${
+          filteredProducts.length > 0 ? "hidden md:block" : "hidden"
         }`}
       >
         <table className="w-full text-base">
@@ -3229,6 +3229,34 @@ function ProductsTab() {
                     {p.unit}
                   </span>
                 </div>
+
+                {/* Active / Inactive toggle under the name */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={p.active}
+                  aria-label={`${p.name} ${p.active ? "active" : "inactive"}`}
+                  onClick={() => toggle(p)}
+                  disabled={toggleMutation.isPending}
+                  className="mt-2 inline-flex items-center gap-2 disabled:opacity-50"
+                >
+                  <span
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition ${
+                      p.active ? "bg-green-600" : "bg-gray-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        p.active ? "translate-x-4" : "translate-x-0.5"
+                      }`}
+                    />
+                  </span>
+                  <span
+                    className={`text-xs font-semibold ${p.active ? "text-green-700" : "text-gray-500"}`}
+                  >
+                    {p.active ? "Active" : "Inactive"}
+                  </span>
+                </button>
               </div>
             </div>
 
@@ -3326,27 +3354,6 @@ function ProductsTab() {
                 className="flex-1 min-w-[100px] rounded-lg border bg-background px-3 py-2 text-sm font-semibold hover:bg-muted"
               >
                 Edit
-              </button>
-              <button
-                onClick={() => toggle(p)}
-                disabled={toggleMutation.isPending}
-                aria-label={`${p.name} ${p.active ? "active" : "inactive"}`}
-                className="flex flex-1 min-w-[100px] items-center justify-center gap-2 rounded-lg border bg-background px-3 py-2 text-sm font-semibold disabled:opacity-50"
-              >
-                <span
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition ${
-                    p.active ? "bg-green-600" : "bg-gray-300"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                      p.active ? "translate-x-4" : "translate-x-0.5"
-                    }`}
-                  />
-                </span>
-                <span className={p.active ? "text-green-700" : "text-gray-500"}>
-                  {p.active ? "Active" : "Inactive"}
-                </span>
               </button>
               <button
                 onClick={() => del(p)}
