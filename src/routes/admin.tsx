@@ -37,6 +37,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { AppHeader } from "@/components/AppHeader";
+import { ConfirmProvider, useConfirm } from "@/components/ConfirmProvider";
 import { supabase } from "@/integrations/supabase/client";
 import { getPhone, getRole } from "@/lib/session";
 import {
@@ -163,7 +164,8 @@ function AdminPage() {
   if (!authed) return null;
 
   return (
-    <div className="admin-shell flex h-[100dvh] flex-col overflow-hidden bg-background">
+    <ConfirmProvider>
+      <div className="admin-shell flex h-[100dvh] flex-col overflow-hidden bg-background">
       <AppHeader title="Admin" />
       <main className="flex min-h-0 flex-1 flex-col">
         <div className="no-print mx-auto w-full max-w-6xl shrink-0 px-3 pt-4 sm:px-4 sm:pt-6">
@@ -207,7 +209,8 @@ function AdminPage() {
           </div>
         </div>
       </main>
-    </div>
+      </div>
+    </ConfirmProvider>
   );
 }
 
@@ -1707,13 +1710,27 @@ function OrdersTab() {
     },
   });
 
-  const handleDeleteOrder = (orderId: string, orderNumber: string) => {
-    if (!confirm(`Delete order ${orderNumber}? This cannot be undone.`)) return;
+  const confirmDlg = useConfirm();
+
+  const handleDeleteOrder = async (orderId: string, orderNumber: string) => {
+    const ok = await confirmDlg({
+      title: "Delete Order",
+      message: `Delete order ${orderNumber}? This cannot be undone.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
     deleteOrderMutation.mutate(orderId);
   };
 
-  const handleDeleteAllOrders = () => {
-    if (!confirm(`Delete ALL ${allOrders.length} orders? This cannot be undone.`)) return;
+  const handleDeleteAllOrders = async () => {
+    const ok = await confirmDlg({
+      title: "Delete All Orders",
+      message: `Delete ALL ${allOrders.length} orders? This cannot be undone.`,
+      confirmLabel: "Delete All",
+      danger: true,
+    });
+    if (!ok) return;
     deleteAllOrdersMutation.mutate();
   };
 
@@ -2893,8 +2910,15 @@ function ProductsTab() {
   };
 
   const toggle = (p: Product) => toggleMutation.mutate(p);
-  const del = (p: Product) => {
-    if (!confirm(`Delete ${p.name}?`)) return;
+  const confirmDlg = useConfirm();
+  const del = async (p: Product) => {
+    const ok = await confirmDlg({
+      title: "Delete Product",
+      message: `Delete ${p.name}?`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
     deleteMutation.mutate(p);
   };
   const updatePrice = (p: Product, newPrice: string) => {
@@ -3661,6 +3685,7 @@ function ProductsTab() {
 /* ---------------- Categories ---------------- */
 function CategoriesTab() {
   const queryClient = useQueryClient();
+  const confirmDlg = useConfirm();
   const [name, setName] = useState("");
   const [priority, setPriority] = useState("");
   const [imageUrl, setImageUrl] = useState("");
@@ -3878,8 +3903,14 @@ function CategoriesTab() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (confirm(`Delete ${item.name}?`)) deleteMutation.mutate(item.id);
+                        onClick={async () => {
+                          const ok = await confirmDlg({
+                            title: "Delete Category",
+                            message: `Delete ${item.name}?`,
+                            confirmLabel: "Delete",
+                            danger: true,
+                          });
+                          if (ok) deleteMutation.mutate(item.id);
                         }}
                         disabled={deleteMutation.isPending}
                         className="px-2 py-2 text-sm font-medium text-destructive hover:underline disabled:opacity-50"
@@ -4105,6 +4136,7 @@ function CategoriesTab() {
 /* ---------------- Communities & Blocks ---------------- */
 function SubcategoriesTab() {
   const queryClient = useQueryClient();
+  const confirmDlg = useConfirm();
   const [name, setName] = useState("");
   const [categorySlug, setCategorySlug] = useState("");
   const [priority, setPriority] = useState("");
@@ -4274,8 +4306,14 @@ function SubcategoriesTab() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (confirm(`Delete ${item.name}?`)) deleteMutation.mutate(item.id);
+                        onClick={async () => {
+                          const ok = await confirmDlg({
+                            title: "Delete Subcategory",
+                            message: `Delete ${item.name}?`,
+                            confirmLabel: "Delete",
+                            danger: true,
+                          });
+                          if (ok) deleteMutation.mutate(item.id);
                         }}
                         className="px-2 py-2 text-sm font-medium text-destructive hover:underline"
                       >
@@ -4508,6 +4546,7 @@ function SubcategoriesTab() {
 
 function CommunitiesTab() {
   const queryClient = useQueryClient();
+  const confirmDlg = useConfirm();
   const [newCommunity, setNewCommunity] = useState("");
 
   // Popup states
@@ -4640,12 +4679,24 @@ function CommunitiesTab() {
     setPopupError("");
   };
 
-  const delCommunity = (c: Community) => {
-    if (!confirm(`Delete ${c.name} and its blocks?`)) return;
+  const delCommunity = async (c: Community) => {
+    const ok = await confirmDlg({
+      title: "Delete Community",
+      message: `Delete ${c.name} and its blocks?`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
     deleteCommunityMutation.mutate(c.id);
   };
-  const delBlock = (b: Block) => {
-    if (!confirm(`Delete block ${b.name}?`)) return;
+  const delBlock = async (b: Block) => {
+    const ok = await confirmDlg({
+      title: "Delete Block",
+      message: `Delete block ${b.name}?`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
     deleteBlockMutation.mutate(b.id);
   };
 
