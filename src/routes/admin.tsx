@@ -3834,17 +3834,35 @@ function CategoriesTab() {
                 <tr key={item.id} className="border-t">
                   <td className="p-3 font-medium">{item.name}</td>
                   <td className="p-3">
-                    {item.image_url ? (
-                      <img
-                        src={item.image_url}
-                        alt={item.name}
-                        className="h-12 w-12 rounded-lg object-cover"
+                    <div className="flex items-center gap-2">
+                      {item.image_url ? (
+                        <img
+                          src={item.image_url}
+                          alt={item.name}
+                          className="h-12 w-12 rounded-lg object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-12 w-12 items-center justify-center rounded-lg border bg-muted text-xs text-muted-foreground">
+                          None
+                        </div>
+                      )}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        id={`category-image-${item.id}`}
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          if (file) uploadImage(item, file);
+                        }}
                       />
-                    ) : (
-                      <div className="flex h-12 w-12 items-center justify-center rounded-lg border bg-muted text-xs text-muted-foreground">
-                        None
-                      </div>
-                    )}
+                      <label
+                        htmlFor={`category-image-${item.id}`}
+                        className="cursor-pointer rounded-lg border px-3 py-2 text-sm hover:bg-muted"
+                      >
+                        {uploadingId === item.id ? "Uploading..." : "Upload"}
+                      </label>
+                    </div>
                   </td>
                   <td className="p-3">{item.priority ?? "Auto"}</td>
                   <td className="p-3 text-right">
