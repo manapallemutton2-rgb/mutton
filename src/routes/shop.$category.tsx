@@ -401,6 +401,42 @@ function CategoryPage() {
           </div>
         )}
 
+        {/* Mobile Blinkit-style: left vertical category sidebar + products */}
+        <div className="flex gap-3 md:block">
+          <aside className="md:hidden w-[84px] shrink-0 overflow-y-auto overscroll-contain rounded-xl border bg-muted/30 py-1" style={{ maxHeight: "calc(100dvh - 150px)" }}>
+            <ul className="space-y-0.5 px-1 py-1">
+              {categoryRows.map((cat) => {
+                const activeCat = cat.slug === categorySlug;
+                return (
+                  <li key={cat.slug}>
+                    <button
+                      onClick={() => navigate({ to: "/shop/$category", params: { category: cat.slug } })}
+                      className={`flex w-full flex-col items-center gap-1 rounded-lg px-1 py-2 text-center transition ${
+                        activeCat
+                          ? "bg-primary text-primary-foreground"
+                          : "text-foreground hover:bg-muted"
+                      }`}
+                    >
+                      <div className="h-10 w-10 overflow-hidden rounded-md bg-white">
+                        {cat.image_url ? (
+                          <img src={cat.image_url} alt={cat.name} className="h-full w-full object-cover" loading="lazy" />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-primary/10 text-sm font-bold text-primary">
+                            {cat.name.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                      </div>
+                      <span className="line-clamp-2 text-[10px] font-semibold leading-tight">
+                        {cat.name}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </aside>
+
+          <div className="min-w-0 flex-1 md:w-auto">
         {/* PRODUCTS */}
         {isLoading ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
@@ -462,6 +498,8 @@ function CategoryPage() {
             ))}
           </div>
         )}
+          </div>
+        </div>
       </main>
     </div>
   );
