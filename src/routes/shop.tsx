@@ -93,11 +93,11 @@ function ShopPage() {
     queryFn: async () => {
       const full = await supabase
         .from("products")
-        .select("id, name, unit, price, image_url, active, category, stock, priority")
+        .select("id, name, unit, price, image_url, active, category, subcategory, stock, priority, description")
         .eq("active", true);
       if (!full.error)
         return sortProductsByPriority(
-          ((full.data as Product[]) || []).map((p) => ({
+          ((full.data as unknown as Product[]) || []).map((p) => ({
             ...p,
             category: String(p.category || "").toLowerCase(),
           })),
@@ -106,11 +106,11 @@ function ShopPage() {
       // Fallback for DBs missing newer columns (stock/priority).
       const minimal = await supabase
         .from("products")
-        .select("id, name, unit, price, image_url, active, category")
+        .select("id, name, unit, price, image_url, active, category, description")
         .eq("active", true);
       if (minimal.error) throw minimal.error;
       return sortProductsByPriority(
-        ((minimal.data as Product[]) || []).map((p) => ({
+        ((minimal.data as unknown as Product[]) || []).map((p) => ({
           ...p,
           category: String(p.category || "").toLowerCase(),
           stock: null,
