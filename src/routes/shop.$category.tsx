@@ -414,9 +414,6 @@ function CategoryPage() {
             </div>
           ) : (
             <div className="rounded-2xl border bg-card py-16 text-center">
-              <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-primary/10 text-4xl">
-                🐔
-              </div>
               <p className="text-2xl font-bold text-primary sm:text-3xl">Coming Soon</p>
               <p className="mt-3 px-6 text-sm text-muted-foreground sm:text-base">
                 We're stocking up on this category. Check back shortly!
