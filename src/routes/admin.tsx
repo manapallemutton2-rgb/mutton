@@ -1838,30 +1838,57 @@ function OrdersTab() {
         </div>
       )}
 
-      <div className="no-print mb-5 grid gap-3 grid-cols-1 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+      <div className="no-print mb-5 grid gap-2 grid-cols-2 sm:gap-4 lg:grid-cols-3">
         {communities.map((c) => {
           const count = allOrders.filter((o) => o.community_name === c.name).length;
           return (
             <button
               key={c.id}
               onClick={() => setSelected(c.id)}
-              className={`rounded-xl border bg-card p-5 text-left transition hover:shadow-md ${
+              className={`rounded-xl border bg-card p-3 text-left transition hover:shadow-md sm:p-5 ${
                 selected === c.id ? "ring-2 ring-primary" : ""
               }`}
             >
-              <div className="text-base text-muted-foreground">Community</div>
-              <div className="text-xl font-bold">{c.name}</div>
-              <div className="mt-2 text-base font-semibold text-primary">{count} orders</div>
+              <div className="text-xs text-muted-foreground sm:text-base">Community</div>
+              <div className="text-base font-bold sm:text-xl">{c.name}</div>
+              <div className="mt-1 text-sm font-semibold text-primary sm:mt-2 sm:text-base">
+                {count} orders
+              </div>
             </button>
           );
         })}
       </div>
 
       {selectedCommunity && (
-        <div className="no-print mb-6 rounded-lg border bg-card p-4">
-          <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-lg font-semibold">{selectedCommunity.name}</h2>
-            <div className="flex flex-col gap-2 sm:flex-row">
+        <div
+          className="no-print fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={() => setSelected("")}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedCommunity.name}
+            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-t-2xl bg-card p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold">{selectedCommunity.name}</h2>
+              <button
+                onClick={() => setSelected("")}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+            <div className="mb-4 flex flex-col gap-2 sm:flex-row">
               <button
                 onClick={() =>
                   doPrint("a4", { kind: "community", communityName: selectedCommunity.name })
@@ -1887,61 +1914,61 @@ function OrdersTab() {
                 </button>
               )}
             </div>
-          </div>
 
-          {blocks.length === 0 && (
-            <p className="text-sm text-muted-foreground">No orders in this community yet.</p>
-          )}
+            {blocks.length === 0 && (
+              <p className="text-sm text-muted-foreground">No orders in this community yet.</p>
+            )}
 
-          <div className="grid gap-2 grid-cols-1 sm:grid-cols-2">
-            {blocks.map((blockName) => {
-              const bOrders = communityOrders.filter((o) => o.block_name === blockName);
-              return (
-                <div
-                  key={blockName}
-                  className="flex items-center justify-between rounded-md border bg-background p-3"
-                >
-                  <div>
-                    <div className="font-semibold">Block {blockName}</div>
-                    <div className="text-xs text-muted-foreground">{bOrders.length} orders</div>
-                  </div>
-                  <div className="flex gap-1">
-                    <button
-                      onClick={() =>
-                        doPrint("a4", {
-                          kind: "block",
-                          communityName: selectedCommunity.name,
-                          blockName,
-                        })
-                      }
-                      className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground"
-                    >
-                      A4
-                    </button>
-                    <button
-                      onClick={() =>
-                        doPrint("thermal", {
-                          kind: "block",
-                          communityName: selectedCommunity.name,
-                          blockName,
-                        })
-                      }
-                      className="rounded bg-secondary px-2 py-1 text-xs"
-                    >
-                      Thermal
-                    </button>
-                    {isPrinterConnected() && (
+            <div className="grid gap-2 grid-cols-1 sm:grid-cols-2">
+              {blocks.map((blockName) => {
+                const bOrders = communityOrders.filter((o) => o.block_name === blockName);
+                return (
+                  <div
+                    key={blockName}
+                    className="flex items-center justify-between rounded-md border bg-background p-3"
+                  >
+                    <div>
+                      <div className="font-semibold">Block {blockName}</div>
+                      <div className="text-xs text-muted-foreground">{bOrders.length} orders</div>
+                    </div>
+                    <div className="flex gap-1">
                       <button
-                        onClick={() => doBtPrintBatch(bOrders)}
-                        className="rounded bg-green-700 px-2 py-1 text-xs text-white"
+                        onClick={() =>
+                          doPrint("a4", {
+                            kind: "block",
+                            communityName: selectedCommunity.name,
+                            blockName,
+                          })
+                        }
+                        className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground"
                       >
-                        BT
+                        A4
                       </button>
-                    )}
+                      <button
+                        onClick={() =>
+                          doPrint("thermal", {
+                            kind: "block",
+                            communityName: selectedCommunity.name,
+                            blockName,
+                          })
+                        }
+                        className="rounded bg-secondary px-2 py-1 text-xs"
+                      >
+                        Thermal
+                      </button>
+                      {isPrinterConnected() && (
+                        <button
+                          onClick={() => doBtPrintBatch(bOrders)}
+                          className="rounded bg-green-700 px-2 py-1 text-xs text-white"
+                        >
+                          BT
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
