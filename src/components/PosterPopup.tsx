@@ -3,22 +3,13 @@ import { X, ChevronLeft, ChevronRight } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 
-const DEFAULT_POSTERS = [
-  { src: "/ManaPalle_Popup_1_Fresh_Products.jpg", alt: "Fresh Mana Palle products" },
-  { src: "/ManaPalle_Popup_2_Vegetables_Rice.jpg", alt: "Vegetables and rice" },
-  { src: "/ManaPalle_Popup_3_QualityOfficer_Order.jpg", alt: "Quality officer checking an order" },
-];
-
 export function PosterPopup() {
   const [open, setOpen] = useState(true);
   const [index, setIndex] = useState(0);
   const touchX = useRef<number | null>(null);
 
-  // Admin-managed posters (max 3). Falls back to the built-in defaults.
-  const { data: posters = DEFAULT_POSTERS } = useQuery<{
-    src: string;
-    alt: string;
-  }[]>({
+  // Posters are managed by the admin (Settings > Popup Posters), max 3.
+  const { data: posters = [] } = useQuery<{ src: string; alt: string }[]>({
     queryKey: ["popup", "posters"],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -26,18 +17,15 @@ export function PosterPopup() {
         .select("value")
         .eq("key", "popup_posters")
         .maybeSingle();
-      // No row yet -> admin never configured it -> use built-in defaults.
-      if (error || !data) return DEFAULT_POSTERS;
+      if (error || !data) return [];
       try {
         const parsed = JSON.parse(data.value || "[]") as string[];
-        const list = (Array.isArray(parsed) ? parsed : [])
+        return (Array.isArray(parsed) ? parsed : [])
           .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
           .slice(0, 3)
           .map((src, i) => ({ src, alt: `Offer ${i + 1}` }));
-        // Row exists but empty -> admin removed all -> hide the popup.
-        return list;
       } catch {
-        return DEFAULT_POSTERS;
+        return [];
       }
     },
     staleTime: 60_000,
