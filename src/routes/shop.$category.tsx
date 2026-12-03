@@ -191,7 +191,7 @@ function CategoryPage() {
       console.error("Failed to load products (full):", full.error);
       const minimal = await supabase
         .from("products")
-        .select("id, name, unit, price, image_url, active, category")
+        .select("id, name, unit, price, image_url, active, category, description")
         .eq("active", true);
       if (minimal.error) throw minimal.error;
       return (
@@ -204,8 +204,10 @@ function CategoryPage() {
         })) as Product[]
       ).sort((a, b) => a.name.localeCompare(b.name));
     },
-    staleTime: 30_000,
+    staleTime: 0,
     retry: 1,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
   });
 
   const queryClient = useQueryClient();
