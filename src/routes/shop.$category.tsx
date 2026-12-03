@@ -195,7 +195,7 @@ function CategoryPage() {
         .eq("active", true);
       if (minimal.error) throw minimal.error;
       return (
-        ((minimal.data as Product[]) || []).map((p) => ({
+        ((minimal.data as unknown as Product[]) || []).map((p) => ({
           ...p,
           category: String(p.category || "").toLowerCase(),
           subcategory: null,
