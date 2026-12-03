@@ -456,6 +456,23 @@ export const adminRemoveProductImage = createServerFn({ method: "POST" })
     return { success: true };
   });
 
+export const adminDeleteStorageImage = createServerFn({ method: "POST" })
+  .validator((data: unknown) => {
+    const d = data as Record<string, unknown>;
+    if (typeof d.imageUrl !== "string" || !d.imageUrl) throw new Error("Invalid image url");
+    return { imageUrl: d.imageUrl };
+  })
+  .handler(async ({ data }) => {
+    const admin = await getAdminClient();
+    const bucket = "product-images";
+    const filePath = data.imageUrl.split(`/${bucket}/`)[1];
+    if (filePath) {
+      const { error } = await admin.storage.from(bucket).remove([filePath]);
+      if (error) throw new Error(error.message);
+    }
+    return { success: true };
+  });
+
 export const recordSiteVisit = createServerFn({ method: "POST" })
   .handler(async () => {
     const admin = await getAdminClient();

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { X, ChevronLeft, ChevronRight } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
 
-const POSTERS = [
+const DEFAULT_POSTERS = [
   { src: "/ManaPalle_Popup_1_Fresh_Products.jpg", alt: "Fresh Mana Palle products" },
   { src: "/ManaPalle_Popup_2_Vegetables_Rice.jpg", alt: "Vegetables and rice" },
   { src: "/ManaPalle_Popup_3_QualityOfficer_Order.jpg", alt: "Quality officer checking an order" },
@@ -12,10 +14,42 @@ export function PosterPopup() {
   const [index, setIndex] = useState(0);
   const touchX = useRef<number | null>(null);
 
+  // Admin-managed posters (max 3). Falls back to the built-in defaults.
+  const { data: posters = DEFAULT_POSTERS } = useQuery<{
+    src: string;
+    alt: string;
+  }[]>({
+    queryKey: ["popup", "posters"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("settings")
+        .select("value")
+        .eq("key", "popup_posters")
+        .maybeSingle();
+      // No row yet -> admin never configured it -> use built-in defaults.
+      if (error || !data) return DEFAULT_POSTERS;
+      try {
+        const parsed = JSON.parse(data.value || "[]") as string[];
+        const list = (Array.isArray(parsed) ? parsed : [])
+          .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+          .slice(0, 3)
+          .map((src, i) => ({ src, alt: `Offer ${i + 1}` }));
+        // Row exists but empty -> admin removed all -> hide the popup.
+        return list;
+      } catch {
+        return DEFAULT_POSTERS;
+      }
+    },
+    staleTime: 60_000,
+  });
+
+  const safeIndex = posters.length > 0 ? Math.min(index, posters.length - 1) : 0;
+
   const close = useCallback(() => setOpen(false), []);
   const go = useCallback(
-    (dir: 1 | -1) => setIndex((i) => (i + dir + POSTERS.length) % POSTERS.length),
-    [],
+    (dir: 1 | -1) =>
+      setIndex((i) => (i + dir + posters.length) % posters.length),
+    [posters.length],
   );
 
   useEffect(() => {
@@ -34,7 +68,7 @@ export function PosterPopup() {
     };
   }, [open, close, go]);
 
-  if (!open) return null;
+  if (!open || posters.length === 0) return null;
 
   return (
     <div
@@ -69,14 +103,14 @@ export function PosterPopup() {
           }}
         >
           <img
-            key={POSTERS[index].src}
-            src={POSTERS[index].src}
-            alt={POSTERS[index].alt}
+            key={posters[safeIndex].src}
+            src={posters[safeIndex].src}
+            alt={posters[safeIndex].alt}
             className="max-h-[75vh] w-full object-contain"
             draggable={false}
           />
 
-          {POSTERS.length > 1 && (
+          {posters.length > 1 && (
             <>
               <button
                 onClick={() => go(-1)}
@@ -97,20 +131,20 @@ export function PosterPopup() {
         </div>
 
         <div className="flex items-center justify-center gap-2 bg-background px-4 pt-3">
-          {POSTERS.map((_, i) => (
+          {posters.map((_, i) => (
             <button
               key={i}
               onClick={() => setIndex(i)}
               aria-label={`Go to poster ${i + 1}`}
               className={`h-2 rounded-full transition-all duration-300 ${
-                i === index
+                i === safeIndex
                   ? "w-6 bg-primary"
                   : "w-2 bg-muted-foreground/30 hover:bg-muted-foreground/50"
               }`}
             />
           ))}
           <span className="ml-2 text-xs font-medium text-muted-foreground">
-            {index + 1} / {POSTERS.length}
+            {safeIndex + 1} / {posters.length}
           </span>
         </div>
 

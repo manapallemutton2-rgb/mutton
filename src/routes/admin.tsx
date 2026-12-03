@@ -71,6 +71,7 @@ import {
   getSiteVisitorCount,
 } from "@/lib/admin-operations.server";
 import { adminUploadImage } from "@/lib/upload-image.server";
+import { adminDeleteStorageImage } from "@/lib/admin-operations.server";
 
 type Product = {
   id: string;
@@ -5300,6 +5301,10 @@ function SettingsTab() {
   const [popupUsers, setPopupUsers] = useState("");
   const [popupMsg, setPopupMsg] = useState("");
   const [popupSaved, setPopupSaved] = useState(false);
+  const [posters, setPosters] = useState<string[]>([]);
+  const [posterUploading, setPosterUploading] = useState(false);
+  const [posterError, setPosterError] = useState("");
+  const [posterSaved, setPosterSaved] = useState(false);
 
   const { data: settings = {}, isLoading } = useQuery<Record<string, string>>({
     queryKey: ["admin", "settings"],
@@ -5326,11 +5331,18 @@ function SettingsTab() {
     setPopupSheep(settings.popup_sheep || "");
     setPopupUsers(settings.popup_users || "");
     setPopupMsg(settings.popup_message || "Grab it faster!");
+    try {
+      const parsed = settings.popup_posters ? JSON.parse(settings.popup_posters) : [];
+      setPosters(Array.isArray(parsed) ? parsed.slice(0, 3) : []);
+    } catch {
+      setPosters([]);
+    }
   }, [
     settings.maintenance_message,
     settings.popup_sheep,
     settings.popup_users,
     settings.popup_message,
+    settings.popup_posters,
   ]);
 
   const toggleMaintenance = async () => {
@@ -5361,6 +5373,61 @@ function SettingsTab() {
     queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
     setPopupSaved(true);
     setTimeout(() => setPopupSaved(false), 2000);
+  };
+
+  const persistPosters = async (next: string[]) => {
+    setPosters(next);
+    await adminUpdateSettings({
+      data: { key: "popup_posters", value: JSON.stringify(next) },
+    });
+    queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+    queryClient.invalidateQueries({ queryKey: ["popup", "posters"] });
+    setPosterSaved(true);
+    setTimeout(() => setPosterSaved(false), 2000);
+  };
+
+  const addPoster = async (file: File) => {
+    setPosterError("");
+    if (posters.length >= 3) {
+      setPosterError("Maximum 3 posters. Remove one before adding another.");
+      return;
+    }
+    setPosterUploading(true);
+    try {
+      const ext = file.name.split(".").pop() || "jpg";
+      const fileName = `poster_${Date.now()}.${ext}`;
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve((reader.result as string).split(",")[1]);
+        reader.onerror = () => reject(new Error("Failed to read file"));
+        reader.readAsDataURL(file);
+      });
+      const result = await adminUploadImage({
+        data: { fileName, base64, contentType: file.type || "image/jpeg" },
+      });
+      await persistPosters([...posters, result.publicUrl]);
+    } catch (err: unknown) {
+      setPosterError(
+        "Upload failed: " + (err instanceof Error ? err.message : "Unknown error"),
+      );
+    } finally {
+      setPosterUploading(false);
+    }
+  };
+
+  const removePoster = async (url: string) => {
+    setPosterError("");
+    try {
+      // Also delete the file from Supabase storage (only for uploaded files).
+      if (url.includes("/product-images/")) {
+        await adminDeleteStorageImage({ data: { imageUrl: url } });
+      }
+      await persistPosters(posters.filter((p) => p !== url));
+    } catch (err: unknown) {
+      setPosterError(
+        "Remove failed: " + (err instanceof Error ? err.message : "Unknown error"),
+      );
+    }
   };
 
   if (isLoading)
@@ -5451,6 +5518,100 @@ function SettingsTab() {
           >
             {popupSaved ? "Saved!" : "Save Popup"}
           </button>
+        </div>
+      </div>
+
+      {/* Popup Posters (customer login popup images) */}
+      <div className="rounded-xl border bg-card p-4 sm:p-6">
+        <h3 className="flex items-center gap-2 text-lg font-semibold sm:text-xl">
+          <Megaphone className="h-5 w-5 text-primary sm:h-6 sm:w-6" />
+          Popup Posters
+        </h3>
+        <p className="mt-2 text-sm text-muted-foreground sm:text-base">
+          Images shown in the customer popup. Maximum 3.
+        </p>
+
+        {posterError && (
+          <p className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {posterError}
+          </p>
+        )}
+
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {[0, 1, 2].map((slot) => {
+            const url = posters[slot];
+            return (
+              <div
+                key={slot}
+                className="overflow-hidden rounded-xl border bg-background"
+              >
+                <div className="flex aspect-[4/3] items-center justify-center bg-muted">
+                  {url ? (
+                    <img
+                      src={url}
+                      alt={`Poster ${slot + 1}`}
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-sm text-muted-foreground">Empty</span>
+                  )}
+                </div>
+                <div className="flex gap-2 p-2">
+                  <label
+                    className={`flex-1 cursor-pointer rounded-lg border px-3 py-2 text-center text-sm font-medium transition hover:bg-muted ${
+                      posterUploading ? "pointer-events-none opacity-50" : ""
+                    }`}
+                  >
+                    {posterUploading
+                      ? "Uploading..."
+                      : url
+                        ? "Replace"
+                        : "Add Image"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) addPoster(file);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  {url && (
+                    <button
+                      onClick={() => removePoster(url)}
+                      disabled={posterUploading}
+                      className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button
+            onClick={async () => {
+              await persistPosters([]);
+              setPosterError("");
+            }}
+            disabled={posters.length === 0 || posterUploading}
+            className="rounded-xl border bg-background px-5 py-2.5 text-sm font-medium hover:bg-muted disabled:opacity-50"
+          >
+            Remove All
+          </button>
+          {posterSaved && (
+            <span className="text-sm font-medium text-green-600">Saved!</span>
+          )}
+          {posters.length === 0 && (
+            <span className="text-sm text-muted-foreground">
+              No posters — the customer popup will be hidden.
+            </span>
+          )}
         </div>
       </div>
 
