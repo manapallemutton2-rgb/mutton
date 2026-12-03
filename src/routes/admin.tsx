@@ -161,43 +161,49 @@ function AdminPage() {
   if (!authed) return null;
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="admin-shell flex h-[100dvh] flex-col overflow-hidden bg-background">
       <AppHeader title="Admin" />
-      <main className="mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-6">
-        <div className="no-print mb-5 flex gap-1 overflow-x-auto border-b sm:gap-2">
-          {(
-            [
-              "stats",
-              "orders",
-              "items",
-              "products",
-              "categories",
-              "subcategories",
-              "communities",
-              "settings",
-            ] as Tab[]
-          ).map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`whitespace-nowrap px-3 py-2.5 text-sm font-medium capitalize transition sm:px-5 sm:py-3 sm:text-base ${
-                tab === t
-                  ? "border-b-2 border-primary text-primary"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {t}
-            </button>
-          ))}
+      <main className="flex min-h-0 flex-1 flex-col">
+        <div className="no-print mx-auto w-full max-w-6xl shrink-0 px-3 pt-4 sm:px-4 sm:pt-6">
+          <div className="flex gap-1 overflow-x-auto border-b sm:gap-2">
+            {(
+              [
+                "stats",
+                "orders",
+                "items",
+                "products",
+                "categories",
+                "subcategories",
+                "communities",
+                "settings",
+              ] as Tab[]
+            ).map((t) => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                className={`whitespace-nowrap px-3 py-2.5 text-sm font-medium capitalize transition sm:px-5 sm:py-3 sm:text-base ${
+                  tab === t
+                    ? "border-b-2 border-primary text-primary"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
         </div>
-        {tab === "stats" && <StatsTab />}
-        {tab === "orders" && <OrdersTab />}
-        {tab === "items" && <ItemSalesTab />}
-        {tab === "products" && <ProductsTab />}
-        {tab === "categories" && <CategoriesTab />}
-        {tab === "subcategories" && <SubcategoriesTab />}
-        {tab === "communities" && <CommunitiesTab />}
-        {tab === "settings" && <SettingsTab />}
+        <div className="admin-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto w-full max-w-6xl px-3 py-4 sm:px-4 sm:py-6">
+            {tab === "stats" && <StatsTab />}
+            {tab === "orders" && <OrdersTab />}
+            {tab === "items" && <ItemSalesTab />}
+            {tab === "products" && <ProductsTab />}
+            {tab === "categories" && <CategoriesTab />}
+            {tab === "subcategories" && <SubcategoriesTab />}
+            {tab === "communities" && <CommunitiesTab />}
+            {tab === "settings" && <SettingsTab />}
+          </div>
+        </div>
       </main>
     </div>
   );

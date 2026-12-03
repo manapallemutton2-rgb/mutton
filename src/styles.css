@@ -162,6 +162,16 @@
   body {
     background: white;
   }
+  /* Fixed admin layout must expand fully when printing */
+  .admin-shell {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .admin-scroll {
+    overflow: visible !important;
+    height: auto !important;
+  }
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
