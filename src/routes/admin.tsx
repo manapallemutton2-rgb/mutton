@@ -52,8 +52,10 @@ import {
   adminUpdateSettings,
   adminInsertCommunity,
   adminDeleteCommunity,
+  adminUpdateCommunity,
   adminInsertBlock,
   adminDeleteBlock,
+  adminUpdateBlock,
   adminInsertCategory,
   adminUpdateCategory,
   adminDeleteCategory,
@@ -4507,7 +4509,16 @@ function SubcategoriesTab() {
 function CommunitiesTab() {
   const queryClient = useQueryClient();
   const [newCommunity, setNewCommunity] = useState("");
-  const [newBlock, setNewBlock] = useState<Record<string, string>>({});
+
+  // Popup states
+  const [addingCommunity, setAddingCommunity] = useState(false);
+  const [editingCommunity, setEditingCommunity] = useState<Community | null>(null);
+  const [communityName, setCommunityName] = useState("");
+  const [addingBlockFor, setAddingBlockFor] = useState<Community | null>(null);
+  const [blockName, setBlockName] = useState("");
+  const [editingBlock, setEditingBlock] = useState<Block | null>(null);
+  const [editBlockName, setEditBlockName] = useState("");
+  const [popupError, setPopupError] = useState("");
 
   const { data: communities = [], isLoading: loadingCommunities } = useQuery<Community[]>({
     queryKey: ["admin", "communities"],
@@ -4541,8 +4552,25 @@ function CommunitiesTab() {
     },
     onSuccess: () => {
       setNewCommunity("");
+      setCommunityName("");
+      setAddingCommunity(false);
+      setPopupError("");
       queryClient.invalidateQueries({ queryKey: ["admin", "communities"] });
     },
+    onError: (err: Error) => setPopupError(err.message || "Failed to add community"),
+  });
+
+  const updateCommunityMutation = useMutation({
+    mutationFn: async ({ id, name }: { id: string; name: string }) => {
+      await adminUpdateCommunity({ data: { id, name } });
+    },
+    onSuccess: () => {
+      setEditingCommunity(null);
+      setPopupError("");
+      queryClient.invalidateQueries({ queryKey: ["admin", "communities"] });
+      queryClient.invalidateQueries({ queryKey: ["admin", "blocks"] });
+    },
+    onError: (err: Error) => setPopupError(err.message || "Failed to update community"),
   });
 
   const deleteCommunityMutation = useMutation({
@@ -4560,9 +4588,24 @@ function CommunitiesTab() {
       await adminInsertBlock({ data: { community_id, name } });
     },
     onSuccess: () => {
-      setNewBlock({});
+      setBlockName("");
+      setAddingBlockFor(null);
+      setPopupError("");
       queryClient.invalidateQueries({ queryKey: ["admin", "blocks"] });
     },
+    onError: (err: Error) => setPopupError(err.message || "Failed to add block"),
+  });
+
+  const updateBlockMutation = useMutation({
+    mutationFn: async ({ id, name }: { id: string; name: string }) => {
+      await adminUpdateBlock({ data: { id, name } });
+    },
+    onSuccess: () => {
+      setEditingBlock(null);
+      setPopupError("");
+      queryClient.invalidateQueries({ queryKey: ["admin", "blocks"] });
+    },
+    onError: (err: Error) => setPopupError(err.message || "Failed to update block"),
   });
 
   const deleteBlockMutation = useMutation({
@@ -4589,55 +4632,63 @@ function CommunitiesTab() {
       </div>
     );
 
-  const addCommunity = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newCommunity) return;
-    addCommunityMutation.mutate(newCommunity);
+  const closePopups = () => {
+    setAddingCommunity(false);
+    setEditingCommunity(null);
+    setAddingBlockFor(null);
+    setEditingBlock(null);
+    setPopupError("");
   };
+
   const delCommunity = (c: Community) => {
     if (!confirm(`Delete ${c.name} and its blocks?`)) return;
     deleteCommunityMutation.mutate(c.id);
   };
-  const addBlock = (community_id: string) => {
-    const name = newBlock[community_id];
-    if (!name) return;
-    addBlockMutation.mutate({ community_id, name });
+  const delBlock = (b: Block) => {
+    if (!confirm(`Delete block ${b.name}?`)) return;
+    deleteBlockMutation.mutate(b.id);
   };
-  const delBlock = (b: Block) => deleteBlockMutation.mutate(b.id);
 
   return (
     <div>
-      <form
-        onSubmit={addCommunity}
-        className="mb-5 flex flex-col gap-3 rounded-xl border bg-card p-5 sm:flex-row"
-      >
-        <input
-          value={newCommunity}
-          onChange={(e) => setNewCommunity(e.target.value)}
-          placeholder="New community name"
-          className="flex-1 rounded-xl border bg-background px-4 py-3 text-base"
-        />
+      <div className="mb-5 flex flex-wrap items-center gap-3">
         <button
-          disabled={addCommunityMutation.isPending}
-          className="rounded-xl bg-primary px-6 py-3 text-base font-medium text-primary-foreground disabled:opacity-50"
+          onClick={() => {
+            setCommunityName("");
+            setPopupError("");
+            setAddingCommunity(true);
+          }}
+          className="rounded-xl bg-primary px-6 py-3.5 text-base font-semibold text-primary-foreground shadow-sm hover:opacity-90 active:scale-[0.98]"
         >
-          {addCommunityMutation.isPending ? "Adding..." : "Add Community"}
+          + Add Community
         </button>
-      </form>
+      </div>
 
       <div className="grid gap-4 md:grid-cols-2">
         {communities.map((c) => {
           const bs = blocks.filter((b) => b.community_id === c.id);
           return (
             <div key={c.id} className="rounded-xl border bg-card p-5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="text-lg font-semibold">{c.name}</h3>
-                <button
-                  onClick={() => delCommunity(c)}
-                  className="text-sm text-destructive font-medium px-3 py-1.5"
-                >
-                  Delete
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => {
+                      setEditingCommunity(c);
+                      setCommunityName(c.name);
+                      setPopupError("");
+                    }}
+                    className="rounded-lg border bg-background px-3 py-1.5 text-sm font-medium hover:bg-muted"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    onClick={() => delCommunity(c)}
+                    className="text-sm text-destructive font-medium px-3 py-1.5"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 {bs.map((b) => (
@@ -4646,7 +4697,22 @@ function CommunitiesTab() {
                     className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-sm"
                   >
                     {b.name}
-                    <button onClick={() => delBlock(b)} className="text-destructive font-bold">
+                    <button
+                      onClick={() => {
+                        setEditingBlock(b);
+                        setEditBlockName(b.name);
+                        setPopupError("");
+                      }}
+                      aria-label={`Edit ${b.name}`}
+                      className="font-medium text-primary hover:underline"
+                    >
+                      edit
+                    </button>
+                    <button
+                      onClick={() => delBlock(b)}
+                      aria-label={`Delete ${b.name}`}
+                      className="text-destructive font-bold"
+                    >
                       x
                     </button>
                   </span>
@@ -4655,24 +4721,342 @@ function CommunitiesTab() {
                   <span className="text-sm text-muted-foreground">No blocks yet</span>
                 )}
               </div>
-              <div className="mt-4 flex gap-2">
-                <input
-                  value={newBlock[c.id] || ""}
-                  onChange={(e) => setNewBlock((s) => ({ ...s, [c.id]: e.target.value }))}
-                  placeholder="Block name (e.g. A, Tower 1)"
-                  className="flex-1 rounded-xl border bg-background px-4 py-3 text-base"
-                />
+              <div className="mt-4">
                 <button
-                  onClick={() => addBlock(c.id)}
-                  className="rounded-xl bg-secondary px-5 py-3 text-base font-medium"
+                  onClick={() => {
+                    setAddingBlockFor(c);
+                    setBlockName("");
+                    setPopupError("");
+                  }}
+                  className="rounded-xl border bg-background px-4 py-2.5 text-sm font-medium hover:bg-muted"
                 >
-                  Add
+                  + Add Block
                 </button>
               </div>
             </div>
           );
         })}
       </div>
+
+      {/* Add Community Popup */}
+      {addingCommunity && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={closePopups}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add community"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold">Add Community</h3>
+              <button
+                onClick={closePopups}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            {popupError && (
+              <p className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {popupError}
+              </p>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (communityName.trim()) addCommunityMutation.mutate(communityName.trim());
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Community Name
+                </label>
+                <input
+                  value={communityName}
+                  onChange={(e) => setCommunityName(e.target.value)}
+                  placeholder="Community name"
+                  autoFocus
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={closePopups}
+                  className="flex-1 rounded-xl border bg-background py-3 text-base font-medium hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!communityName.trim() || addCommunityMutation.isPending}
+                  className="flex-1 rounded-xl bg-primary py-3 text-base font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  {addCommunityMutation.isPending ? "Adding..." : "Add Community"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Community Popup */}
+      {editingCommunity && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={closePopups}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit community"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold">Edit Community</h3>
+              <button
+                onClick={closePopups}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            {popupError && (
+              <p className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {popupError}
+              </p>
+            )}
+
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Community Name
+                </label>
+                <input
+                  value={communityName}
+                  onChange={(e) => setCommunityName(e.target.value)}
+                  autoFocus
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+            </div>
+
+            <div className="mt-6 flex gap-3">
+              <button
+                onClick={closePopups}
+                className="flex-1 rounded-xl border bg-background py-3 text-base font-medium hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  if (!communityName.trim()) {
+                    setPopupError("Community name is required.");
+                    return;
+                  }
+                  updateCommunityMutation.mutate({
+                    id: editingCommunity.id,
+                    name: communityName.trim(),
+                  });
+                }}
+                disabled={updateCommunityMutation.isPending}
+                className="flex-1 rounded-xl bg-primary py-3 text-base font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {updateCommunityMutation.isPending ? "Saving..." : "Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Block Popup */}
+      {addingBlockFor && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={closePopups}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add block"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold">Add Block</h3>
+              <button
+                onClick={closePopups}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            <p className="mb-3 text-sm text-muted-foreground">
+              Community: <span className="font-semibold text-foreground">{addingBlockFor.name}</span>
+            </p>
+
+            {popupError && (
+              <p className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {popupError}
+              </p>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (blockName.trim())
+                  addBlockMutation.mutate({
+                    community_id: addingBlockFor.id,
+                    name: blockName.trim(),
+                  });
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Block Name (e.g. A, Tower 1)
+                </label>
+                <input
+                  value={blockName}
+                  onChange={(e) => setBlockName(e.target.value)}
+                  placeholder="Block name"
+                  autoFocus
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={closePopups}
+                  className="flex-1 rounded-xl border bg-background py-3 text-base font-medium hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!blockName.trim() || addBlockMutation.isPending}
+                  className="flex-1 rounded-xl bg-primary py-3 text-base font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                >
+                  {addBlockMutation.isPending ? "Adding..." : "Add Block"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Block Popup */}
+      {editingBlock && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          onClick={closePopups}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit block"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-card p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="text-lg font-bold">Edit Block</h3>
+              <button
+                onClick={closePopups}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            {popupError && (
+              <p className="mb-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {popupError}
+              </p>
+            )}
+
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Block Name
+                </label>
+                <input
+                  value={editBlockName}
+                  onChange={(e) => setEditBlockName(e.target.value)}
+                  autoFocus
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+            </div>
+
+            <div className="mt-6 flex gap-3">
+              <button
+                onClick={closePopups}
+                className="flex-1 rounded-xl border bg-background py-3 text-base font-medium hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  if (!editBlockName.trim()) {
+                    setPopupError("Block name is required.");
+                    return;
+                  }
+                  updateBlockMutation.mutate({
+                    id: editingBlock.id,
+                    name: editBlockName.trim(),
+                  });
+                }}
+                disabled={updateBlockMutation.isPending}
+                className="flex-1 rounded-xl bg-primary py-3 text-base font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {updateBlockMutation.isPending ? "Saving..." : "Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

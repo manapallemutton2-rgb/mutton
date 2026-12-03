@@ -194,6 +194,38 @@ export const adminDeleteCommunity = createServerFn({ method: "POST" })
     return { success: true };
   });
 
+export const adminUpdateCommunity = createServerFn({ method: "POST" })
+  .validator((data: unknown) => {
+    const d = data as Record<string, unknown>;
+    const id = String(d.id || "").trim();
+    const name = String(d.name || "").trim();
+    if (!id) throw new Error("Community ID is required");
+    if (!name) throw new Error("Community name is required");
+    return { id, name };
+  })
+  .handler(async ({ data }) => {
+    const admin = await getAdminClient();
+    const { error } = await admin.from("communities").update({ name: data.name }).eq("id", data.id);
+    if (error) throw new Error(error.message);
+    return { success: true };
+  });
+
+export const adminUpdateBlock = createServerFn({ method: "POST" })
+  .validator((data: unknown) => {
+    const d = data as Record<string, unknown>;
+    const id = String(d.id || "").trim();
+    const name = String(d.name || "").trim();
+    if (!id) throw new Error("Block ID is required");
+    if (!name) throw new Error("Block name is required");
+    return { id, name };
+  })
+  .handler(async ({ data }) => {
+    const admin = await getAdminClient();
+    const { error } = await admin.from("blocks").update({ name: data.name }).eq("id", data.id);
+    if (error) throw new Error(error.message);
+    return { success: true };
+  });
+
 export const adminInsertBlock = createServerFn({ method: "POST" })
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
