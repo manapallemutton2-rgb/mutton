@@ -456,8 +456,14 @@ function ShopPage() {
                         >
                           {meta.label}
                         </div>
-                        <div className="mt-0.5 text-xs text-muted-foreground">
-                          {count} {count === 1 ? "item" : "items"}
+                        <div className="mt-0.5 text-xs font-semibold text-muted-foreground">
+                          {count === 0 ? (
+                            <span className="text-primary">Coming Soon</span>
+                          ) : (
+                            <>
+                              {count} {count === 1 ? "item" : "items"}
+                            </>
+                          )}
                         </div>
                       </div>
                     </button>

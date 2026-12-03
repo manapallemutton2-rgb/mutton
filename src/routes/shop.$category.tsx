@@ -407,10 +407,28 @@ function CategoryPage() {
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="rounded-xl border bg-card py-16 text-center">
-            <p className="text-lg font-medium text-muted-foreground">No products found</p>
-            <p className="mt-2 text-sm text-muted-foreground/70">Try a different search term</p>
-          </div>
+          search.trim() ? (
+            <div className="rounded-xl border bg-card py-16 text-center">
+              <p className="text-lg font-medium text-muted-foreground">No products found</p>
+              <p className="mt-2 text-sm text-muted-foreground/70">Try a different search term</p>
+            </div>
+          ) : (
+            <div className="rounded-2xl border bg-card py-16 text-center">
+              <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-primary/10 text-4xl">
+                🐔
+              </div>
+              <p className="text-2xl font-bold text-primary sm:text-3xl">Coming Soon</p>
+              <p className="mt-3 px-6 text-sm text-muted-foreground sm:text-base">
+                We're stocking up on this category. Check back shortly!
+              </p>
+              <button
+                onClick={() => navigate({ to: "/shop" })}
+                className="mt-6 rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground transition hover:opacity-90 active:scale-[0.98] sm:text-base"
+              >
+                Browse other categories
+              </button>
+            </div>
+          )
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
             {filtered.map((p, idx) => {
