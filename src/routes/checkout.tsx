@@ -371,7 +371,10 @@ function CheckoutPage() {
             <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-green-100 sm:mb-8 sm:h-24 sm:w-24">
               <CheckCircle className="h-10 w-10 text-green-600 sm:h-12 sm:w-12" />
             </div>
-            <h1 className="text-3xl font-bold sm:text-4xl">Order Placed!</h1>
+            <h1 className="text-3xl font-bold sm:text-4xl">Thank You!</h1>
+            <p className="mt-3 text-lg font-semibold text-green-700 sm:text-xl">
+              Your order has been placed successfully
+            </p>
             <p className="mt-3 text-lg text-muted-foreground sm:text-xl">
               Order ID: <span className="font-mono font-bold text-primary">{done}</span>
             </p>
@@ -447,9 +450,15 @@ function CheckoutPage() {
             )}
             <button
               onClick={() => navigate({ to: "/shop" })}
-              className="rounded-xl bg-primary px-6 py-3.5 text-base font-semibold text-primary-foreground transition hover:opacity-90 sm:px-8 sm:py-4 sm:text-lg"
+              className="rounded-xl bg-primary px-6 py-3.5 text-base font-semibold text-primary-foreground transition hover:opacity-90 active:scale-[0.98] sm:px-8 sm:py-4 sm:text-lg"
             >
-              Continue Shopping
+              Shop Again
+            </button>
+            <button
+              onClick={() => navigate({ to: "/" })}
+              className="rounded-xl border bg-card px-6 py-3.5 text-base font-semibold transition hover:bg-muted active:scale-[0.98] sm:px-8 sm:py-4 sm:text-lg"
+            >
+              Go to Home
             </button>
           </div>
         </main>
