@@ -1,12 +1,13 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Plus, Search, ShoppingCart, X } from "lucide-react";
+import { ArrowLeft, Plus, Search, ShoppingCart, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { getPhone, getRole } from "@/lib/session";
 import { addToCart, getCart } from "@/lib/cart";
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
+import { AddToCartPopup } from "@/components/AddToCartPopup";
 
 type Product = {
   id: string;
@@ -19,6 +20,7 @@ type Product = {
   image_url?: string | null;
   stock?: number | null;
   priority?: number | null;
+  description?: string | null;
 };
 type PublicCategory = { name: string; slug: string; image_url?: string | null };
 type PublicSubcategory = {
@@ -71,6 +73,8 @@ function CategoryPage() {
   const { category } = Route.useParams();
   const navigate = useNavigate();
   const [added, setAdded] = useState<string | null>(null);
+  const [openProduct, setOpenProduct] = useState<Product | null>(null);
+  const [cartTick, setCartTick] = useState(0);
   const [search, setSearch] = useState("");
   const [showClosedPopup, setShowClosedPopup] = useState(false);
 
@@ -155,6 +159,13 @@ function CategoryPage() {
 
   const ordersOpen = settings.orders_open !== "false";
 
+  // Re-render counts whenever the cart changes.
+  useEffect(() => {
+    const handler = () => setCartTick((t) => t + 1);
+    window.addEventListener("cart-updated", handler);
+    return () => window.removeEventListener("cart-updated", handler);
+  }, []);
+
   const {
     data: products = [],
     isLoading,
@@ -164,11 +175,11 @@ function CategoryPage() {
     queryFn: async () => {
       const full = await supabase
         .from("products")
-        .select("id, name, unit, price, image_url, active, category, subcategory, stock, priority")
+        .select("id, name, unit, price, image_url, active, category, subcategory, stock, priority, description")
         .eq("active", true);
       if (!full.error)
         return (
-          ((full.data as Product[]) || []).map((p) => ({
+          ((full.data as unknown as Product[]) || []).map((p) => ({
             ...p,
             category: String(p.category || "").toLowerCase(),
           })) as Product[]
@@ -462,139 +473,70 @@ function CategoryPage() {
                     <div className="flex flex-1 flex-col p-3">
                       <h3 className="text-sm font-semibold leading-tight sm:text-base">{p.name}</h3>
 
-                      {sizes ? (
-                        <div className="mt-auto pt-2 space-y-1.5">
-                          {sizes.map((size) => {
-                            const calcPrice = Math.round(p.price * size.multiplier);
-                            const key = p.id + "|" + size.label;
-                            const isAdded = added === key;
-                            const cartItem = getCart().find(
-                              (c) => c.product_id === p.id && c.unit === size.label,
-                            );
-                            const cartKg = (cartItem?.quantity ?? 0) * size.multiplier;
-                            const outOfStock = p.stock != null && cartKg >= p.stock;
-                            const remaining =
-                              p.stock != null ? Math.max(0, p.stock - cartKg) : null;
-                            return (
-                              <div
-                                key={size.label}
-                                className={`flex items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-xs ${
-                                  isAdded ? "border-green-400 bg-green-50" : ""
-                                }`}
-                              >
-                                <div className="min-w-0">
-                                  <span className="font-medium">{size.label}</span>
-                                  <span className="ml-1 text-muted-foreground">
-                                    INR {calcPrice}
-                                  </span>
-                                  {remaining !== null && remaining <= 2 && (
-                                    <span
-                                      className={`ml-1 ${outOfStock ? "text-red-500" : "text-orange-500"}`}
-                                    >
-                                      {outOfStock
-                                        ? "Out"
-                                        : `${remaining % 1 === 0 ? remaining.toFixed(0) : remaining.toFixed(1)}kg`}
-                                    </span>
-                                  )}
-                                </div>
-                                {ordersOpen ? (
-                                  <button
-                                    onClick={() => add(p, size.label, calcPrice)}
-                                    disabled={outOfStock}
-                                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition ${
-                                      isAdded
-                                        ? "bg-green-600 text-white"
-                                        : outOfStock
-                                          ? "bg-gray-200 text-gray-400"
-                                          : "bg-primary text-primary-foreground active:scale-90"
-                                    }`}
-                                  >
-                                    {isAdded ? (
-                                      <Check className="h-3 w-3" />
-                                    ) : outOfStock ? (
-                                      "X"
-                                    ) : (
-                                      <Plus className="h-3 w-3" />
-                                    )}
-                                  </button>
-                                ) : (
-                                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-gray-200 text-gray-400">
-                                    <Plus className="h-3 w-3" />
-                                  </span>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ) : (
+                        {p.description && (
+                          <p className="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">
+                            {p.description}
+                          </p>
+                        )}
+
+                        {/* Single + button with count; opens popup */}
                         <div className="mt-auto pt-2">
-                          {(() => {
-                            const cartItem = getCart().find(
-                              (c) => c.product_id === p.id && c.unit === p.unit,
-                            );
-                            const cartQty = cartItem?.quantity ?? 0;
-                            const outOfStock = p.stock != null && cartQty >= p.stock;
-                            const remaining =
-                              p.stock != null ? Math.max(0, p.stock - cartQty) : null;
-                            const unitDisplay =
-                              p.unit === "tray" ? "Tray" : p.unit === "dozen" ? "Dozen" : p.unit;
-                            return (
-                              <div className="flex items-center justify-between gap-2">
-                                <div>
-                                  <p className="text-[10px] text-muted-foreground">
-                                    per {unitDisplay}
-                                  </p>
-                                  <span className="text-sm font-bold text-primary">
-                                    INR {Number(p.price).toFixed(0)}
-                                  </span>
-                                  {remaining !== null && remaining <= 2 && (
-                                    <span
-                                      className={`ml-1 text-[10px] ${outOfStock ? "text-red-500" : "text-orange-500"}`}
-                                    >
-                                      {outOfStock ? "Out" : `${remaining} left`}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-[10px] text-muted-foreground">
+                                per {p.unit === "kg" ? "kg" : p.unit === "tray" ? "Tray" : p.unit === "dozen" ? "Dozen" : p.unit}
+                              </p>
+                              <span className="text-sm font-bold text-primary">
+                                INR {Math.round(Number(p.price))}
+                              </span>
+                            </div>
+                            {(() => {
+                              const inCartCount = getCart()
+                                .filter((c) => c.product_id === p.id)
+                                .reduce((s, c) => s + c.quantity, 0);
+                              return (
+                                <button
+                                  onClick={() => {
+                                    if (!ordersOpen) {
+                                      setShowClosedPopup(true);
+                                      return;
+                                    }
+                                    setOpenProduct(p);
+                                  }}
+                                  disabled={!ordersOpen}
+                                  aria-label={`Add ${p.name}`}
+                                  className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition active:scale-90 ${
+                                    inCartCount > 0
+                                      ? "bg-green-600 text-white"
+                                      : "bg-primary text-primary-foreground"
+                                  } ${!ordersOpen ? "bg-gray-200 text-gray-400" : ""}`}
+                                >
+                                  <Plus className="h-5 w-5" />
+                                  {inCartCount > 0 && (
+                                    <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white ring-2 ring-card">
+                                      {inCartCount}
                                     </span>
                                   )}
-                                </div>
-                                {ordersOpen ? (
-                                  <button
-                                    onClick={() => add(p, p.unit, Number(p.price))}
-                                    disabled={outOfStock}
-                                    className={`flex h-8 items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                                      added === p.id + "|" + p.unit
-                                        ? "bg-green-600 text-white"
-                                        : outOfStock
-                                          ? "bg-gray-200 text-gray-400"
-                                          : "bg-primary text-primary-foreground active:scale-95"
-                                    }`}
-                                  >
-                                    {added === p.id + "|" + p.unit ? (
-                                      <>
-                                        <Check className="h-3 w-3" /> Added
-                                      </>
-                                    ) : outOfStock ? (
-                                      "Out"
-                                    ) : (
-                                      <>
-                                        <Plus className="h-3 w-3" /> Add
-                                      </>
-                                    )}
-                                  </button>
-                                ) : (
-                                  <span className="flex h-8 items-center gap-1 rounded-lg bg-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-400">
-                                    <Plus className="h-3 w-3" /> Closed
-                                  </span>
-                                )}
-                              </div>
-                            );
-                          })()}
+                                </button>
+                              );
+                            })()}
+                          </div>
                         </div>
-                      )}
                     </div>
                   </div>
                 </div>
               );
             })}
           </div>
+        )}
+        {openProduct && (
+          <AddToCartPopup
+            product={openProduct}
+            categorySlug={category}
+            ordersOpen={ordersOpen}
+            onClose={() => setOpenProduct(null)}
+            onOrdersClosed={() => setShowClosedPopup(true)}
+          />
         )}
       </main>
     </div>

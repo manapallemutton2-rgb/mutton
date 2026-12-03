@@ -84,6 +84,7 @@ type Product = {
   image_url?: string | null;
   stock?: number | null;
   priority?: number | null;
+  description?: string | null;
 };
 type Category = {
   id: string;
@@ -2576,6 +2577,7 @@ function ProductsTab() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
   const [newPriority, setNewPriority] = useState("");
+  const [addDescription, setAddDescription] = useState("");
   const [editing, setEditing] = useState<Product | null>(null);
   const [editForm, setEditForm] = useState({
     name: "",
@@ -2585,6 +2587,7 @@ function ProductsTab() {
     category: "",
     subcategory: "",
     priority: "",
+    description: "",
   });
   const [editError, setEditError] = useState("");
 
@@ -2601,10 +2604,10 @@ function ProductsTab() {
       const full = await supabase
         .from("products")
         .select(
-          "id, name, unit, price, image_url, active, category, subcategory, created_at, stock, priority",
+          "id, name, unit, price, image_url, active, category, subcategory, created_at, stock, priority, description",
         )
         .order("priority", { ascending: true, nullsFirst: false });
-      if (!full.error) return (full.data as Product[]) || [];
+      if (!full.error) return (full.data as unknown as Product[]) || [];
       console.error("Failed to load products (full):", full.error);
       const minimal = await supabase
         .from("products")
@@ -2704,6 +2707,7 @@ function ProductsTab() {
           category: category.trim().toLowerCase(),
           subcategory: subcategory || null,
           priority: newPriority.trim() === "" ? null : Number(newPriority),
+          description: addDescription.trim() || null,
         },
       });
     },
@@ -2711,6 +2715,7 @@ function ProductsTab() {
       setName("");
       setPrice("");
       setStock("");
+      setAddDescription("");
       // Keep the selected category so rapid multi-adds land in the right category.
       setSubcategory("");
       setImageUrl("");
@@ -2793,6 +2798,7 @@ function ProductsTab() {
         subcategory?: string | null;
         image_url?: string | null;
         priority?: number | null;
+        description?: string | null;
       };
     }) => {
       await adminUpdateProduct({ data: { id, updates } });
@@ -2816,6 +2822,7 @@ function ProductsTab() {
       category: p.category,
       subcategory: p.subcategory ?? "",
       priority: p.priority?.toString() ?? "",
+      description: p.description ?? "",
     });
     setEditError("");
   };
@@ -2870,6 +2877,7 @@ function ProductsTab() {
           category: editForm.category,
           subcategory: subValid ? editForm.subcategory : null,
           priority: priorityVal,
+          description: editForm.description.trim() || null,
         },
       },
       { onSuccess: () => closeEdit() },
@@ -3493,6 +3501,19 @@ function ProductsTab() {
                 />
               </div>
 
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Description
+                </label>
+                <textarea
+                  value={addDescription}
+                  onChange={(e) => setAddDescription(e.target.value)}
+                  placeholder="Product description shown to customers"
+                  rows={3}
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-muted-foreground">
@@ -3705,6 +3726,19 @@ function ProductsTab() {
                 <input
                   value={editForm.name}
                   onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                  className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Description
+                </label>
+                <textarea
+                  value={editForm.description}
+                  onChange={(e) => setEditForm((f) => ({ ...f, description: e.target.value }))}
+                  placeholder="Product description shown to customers"
+                  rows={3}
                   className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
                 />
               </div>

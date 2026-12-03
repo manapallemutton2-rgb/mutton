@@ -57,6 +57,9 @@ export const adminUpdateProduct = createServerFn({ method: "POST" })
     if (updates.subcategory !== undefined) {
       updates.subcategory = updates.subcategory ? String(updates.subcategory) : null;
     }
+    if (updates.description !== undefined) {
+      updates.description = updates.description ? String(updates.description).trim() : null;
+    }
     return {
       id: d.id,
       updates,
@@ -127,6 +130,7 @@ export const adminInsertProduct = createServerFn({ method: "POST" })
       category,
       subcategory: d.subcategory ? String(d.subcategory) : null,
       priority,
+      description: d.description ? String(d.description).trim() : null,
     };
   })
   .handler(async ({ data }) => {
@@ -155,7 +159,7 @@ export const adminInsertProduct = createServerFn({ method: "POST" })
       }
     }
 
-    const { error } = await admin.from("products").insert(insertData);
+    const { error } = await admin.from("products").insert(insertData as never);
     if (error) throw new Error(error.message);
     return { success: true };
   });
