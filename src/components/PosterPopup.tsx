@@ -36,12 +36,22 @@ export function PosterPopup() {
   const close = useCallback(() => setOpen(false), []);
   const go = useCallback(
     (dir: 1 | -1) =>
-      setIndex((i) => (i + dir + posters.length) % posters.length),
+      setIndex((i) =>
+        posters.length === 0 ? 0 : (i + dir + posters.length) % posters.length,
+      ),
     [posters.length],
   );
 
+  // Keep index valid whenever the poster list changes.
   useEffect(() => {
-    if (!open) return;
+    setIndex((i) => (posters.length === 0 ? 0 : Math.min(i, posters.length - 1)));
+  }, [posters.length]);
+
+  const shouldShow = open && posters.length > 0;
+
+  // Lock body scroll ONLY while visible; always restore.
+  useEffect(() => {
+    if (!shouldShow) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
@@ -54,9 +64,9 @@ export function PosterPopup() {
       document.body.style.overflow = prev;
       window.removeEventListener("keydown", onKey);
     };
-  }, [open, close, go]);
+  }, [shouldShow, close, go]);
 
-  if (!open || posters.length === 0) return null;
+  if (!shouldShow) return null;
 
   return (
     <div
