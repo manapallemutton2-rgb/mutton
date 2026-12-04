@@ -61,10 +61,18 @@ export function PosterPopup() {
     };
     window.addEventListener("keydown", onKey);
     return () => {
-      document.body.style.overflow = prev;
+      // Restore scrolling; never re-apply a possibly-"hidden" previous value.
+      document.body.style.overflow = prev === "hidden" ? "" : prev;
       window.removeEventListener("keydown", onKey);
     };
   }, [shouldShow, close, go]);
+
+  // Safety net: never leave the page scroll-locked on unmount.
+  useEffect(() => {
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, []);
 
   if (!shouldShow) return null;
 
