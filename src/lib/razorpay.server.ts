@@ -193,7 +193,6 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
         amount: amountPaise,
         currency: "INR",
         receipt,
-        capture: "automatic",
         notes: { source: "manapalle-products" },
       }),
     });
@@ -349,6 +348,27 @@ export const placePaidOrder = createServerFn({ method: "POST" })
     if (rzpPayment.currency !== "INR" || rzpPayment.amount !== Math.round(order.total * 100)) {
       throw new Error("Payment amount mismatch");
     }
+
+    // If the payment is only "authorized" (account auto-capture off), capture
+    // it explicitly so the money actually settles.
+    if (rzpPayment.status === "authorized") {
+      const capRes = await fetch(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.razorpay_payment_id)}/capture`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Basic ${auth}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({}),
+        },
+      );
+      if (capRes.ok) {
+        const cap = (await capRes.json()) as { status?: string };
+        if (cap.status) rzpPayment.status = cap.status;
+      }
+    }
+
     if (rzpPayment.status !== "captured") {
       throw new Error(`Payment not completed (status: ${rzpPayment.status})`);
     }
