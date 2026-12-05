@@ -274,6 +274,7 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
         amount: amountPaise,
         currency: "INR",
         receipt,
+        checkout_config_id: "config_U8Sx5GgMunQ348",
         notes: { source: "manapalle-products" },
       }),
     });

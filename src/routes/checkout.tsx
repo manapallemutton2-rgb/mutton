@@ -275,6 +275,7 @@ function CheckoutPage() {
           key: rzpOrder.keyId,
           amount: rzpOrder.amount,
           currency: rzpOrder.currency,
+          checkout_config_id: "config_U8Sx5GgMunQ348",
           name: "Manapalle Products",
           description: "Order payment",
           order_id: rzpOrder.orderId,
