@@ -52,7 +52,7 @@ export async function handleRazorpayWebhook(request: Request): Promise<Response>
     return new Response("Invalid JSON", { status: 400 });
   }
 
-  if (event.event !== "payment.captured") {
+  if (event.event !== "payment.captured" && event.event !== "payment.failed") {
     return new Response("ok", { status: 200 });
   }
 
@@ -62,6 +62,21 @@ export async function handleRazorpayWebhook(request: Request): Promise<Response>
   }
 
   const admin = await getAdminClient();
+
+  // Payment failed (bank error, wrong OTP, etc.) — mark the placeholder so it
+  // can never be mistaken for a real order. Never touch an already-paid order.
+  if (event.event === "payment.failed") {
+    const { error: fErr } = await admin
+      .from("orders")
+      .update({ payment_status: "failed" })
+      .eq("razorpay_order_id", p.order_id)
+      .eq("payment_status", "pending");
+    if (fErr) {
+      console.error("WEBHOOK: failed to mark payment failed", fErr);
+      return new Response("error", { status: 500 });
+    }
+    return new Response("ok", { status: 200 });
+  }
 
   const { data: order, error: fErr } = await admin
     .from("orders")

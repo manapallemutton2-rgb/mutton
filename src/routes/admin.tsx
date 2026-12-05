@@ -122,6 +122,7 @@ type Order = {
   block_name: string;
   total: number;
   status: string;
+  payment_status: string;
   created_at: string;
 };
 type OrderItem = {
@@ -260,6 +261,7 @@ function StatsTab() {
       const { data, error } = await supabase
         .from("orders")
         .select("*")
+        .in("payment_status", ["paid", "unpaid"])
         .order("created_at", { ascending: false });
       if (error) {
         console.error("Failed to load orders:", error);
@@ -933,6 +935,7 @@ function ItemSalesTab() {
       const { data, error } = await supabase
         .from("orders")
         .select("id, created_at")
+        .in("payment_status", ["paid", "unpaid"])
         .order("created_at", { ascending: false });
       if (error) return [];
       return (data as Order[]) || [];
@@ -1490,6 +1493,7 @@ function OrdersTab() {
       const { data, error } = await supabase
         .from("orders")
         .select("*")
+        .in("payment_status", ["paid", "unpaid"])
         .order("created_at", { ascending: false });
       if (error) {
         console.error("Failed to load orders:", error);
@@ -1601,11 +1605,23 @@ function OrdersTab() {
   useEffect(() => {
     const channel = supabase
       .channel("orders-realtime")
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "orders" }, (payload) => {
-        const newOrder = payload.new as Order;
-        playBuzzer();
-        setNewOrderAlert(newOrder);
-        setTimeout(() => setNewOrderAlert(null), 5000);
+      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, (payload) => {
+        const newOrder = payload.new as Order | null;
+        const eventType = payload.eventType;
+        if (newOrder) {
+          // Only buzz for REAL orders: cash orders on insert, and online
+          // orders the moment their payment flips to "paid". Pre-payment
+          // placeholders (payment_status "pending"/"failed") must not alert.
+          const isRealInsert =
+            eventType === "INSERT" &&
+            (newOrder.payment_status === "paid" || newOrder.payment_status === "unpaid");
+          const justPaid = eventType === "UPDATE" && newOrder.payment_status === "paid";
+          if (isRealInsert || justPaid) {
+            playBuzzer();
+            setNewOrderAlert(newOrder);
+            setTimeout(() => setNewOrderAlert(null), 5000);
+          }
+        }
         queryClient.invalidateQueries({ queryKey: ["admin", "orders"] });
         queryClient.invalidateQueries({ queryKey: ["admin", "order_items"] });
       })
