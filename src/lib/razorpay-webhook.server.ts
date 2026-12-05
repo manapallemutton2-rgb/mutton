@@ -112,7 +112,7 @@ export async function handleRazorpayWebhook(request: Request): Promise<Response>
       razorpay_payment_id: p.id,
     })
     .eq("id", order.id)
-    .eq("payment_status", "pending")
+    .in("payment_status", ["pending", "failed"])
     .select("id, order_number");
 
   if (uErr) {

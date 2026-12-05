@@ -431,9 +431,11 @@ function StatsTab() {
   }));
 
   // Top selling products split by Mutton / Chicken (Bar Chart)
+  const orderIdsForStats = new Set(allOrders.map((o) => o.id));
+  const itemsForStats = items.filter((it) => orderIdsForStats.has(it.order_id));
   const muttonProductMap = new Map<string, { name: string; qty: number; revenue: number }>();
   const chickenProductMap = new Map<string, { name: string; qty: number; revenue: number }>();
-  items.forEach((it) => {
+  itemsForStats.forEach((it) => {
     const isMutton = it.product_name.toLowerCase().startsWith("mutton");
     const isChicken = it.product_name.toLowerCase().startsWith("chicken");
     if (!isMutton && !isChicken) return;

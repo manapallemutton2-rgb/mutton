@@ -1,5 +1,6 @@
 ﻿import { createServerFn } from "@tanstack/react-start";
 import { createHmac, timingSafeEqual } from "crypto";
+import { calculatePriceBreakdown } from "@/lib/pricing";
 
 async function getAdminClient() {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -51,11 +52,45 @@ function getRazorpayCredentials() {
   return { keyId, keySecret };
 }
 
-async function checkStock(admin: Admin, items: OrderItemInput[]) {
+type NormalizedItem = {
+  product_id: string;
+  product_name: string;
+  unit: string;
+  price: number;
+  quantity: number;
+};
+
+/**
+ * Validates cart items against the products table and computes the subtotal
+ * from CURRENT database prices — the client-supplied prices/amount are never
+ * trusted for charging. Mirrors the client-side pricing exactly
+ * (product-sizes multiplier + Math.round).
+ */
+async function validateItemsAndPrice(
+  admin: Admin,
+  items: OrderItemInput[],
+): Promise<{ subtotal: number; normalized: NormalizedItem[] }> {
+  let subtotal = 0;
+  const normalized: NormalizedItem[] = [];
+
   for (const item of items) {
+    if (!item || typeof item.product_id !== "string" || !item.product_id) {
+      throw new Error("Invalid cart item");
+    }
+    if (
+      typeof item.quantity !== "number" ||
+      !Number.isFinite(item.quantity) ||
+      item.quantity <= 0
+    ) {
+      throw new Error(`Invalid quantity for "${item.product_name}"`);
+    }
+    if (typeof item.unit !== "string" || !item.unit) {
+      throw new Error(`Invalid unit for "${item.product_name}"`);
+    }
+
     const { data: product, error } = await admin
       .from("products")
-      .select("name, unit, stock")
+      .select("name, unit, stock, price")
       .eq("id", item.product_id)
       .single();
 
@@ -63,13 +98,45 @@ async function checkStock(admin: Admin, items: OrderItemInput[]) {
       throw new Error(`Product not found: ${item.product_name}`);
     }
 
+    // The unit must belong to this product (stops price/stock tampering).
+    let multiplier = 1;
+    if (product.unit === "kg") {
+      const m = UNIT_TO_KG[item.unit];
+      if (m == null) {
+        throw new Error(`Invalid unit for "${product.name}"`);
+      }
+      multiplier = m;
+    } else if (item.unit !== product.unit) {
+      throw new Error(`Invalid unit for "${product.name}"`);
+    }
+
+    // Price is always recomputed from the database, exactly like the UI does.
+    const unitPrice =
+      product.unit === "kg"
+        ? Math.round(Number(product.price) * multiplier)
+        : Math.round(Number(product.price));
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+      throw new Error(`Product "${product.name}" has an invalid price`);
+    }
+    subtotal += unitPrice * item.quantity;
+
     const isPiece = product.unit === "piece" || product.unit === "dozen" || product.unit === "tray";
     const convertedQty = isPiece ? item.quantity : item.quantity * (UNIT_TO_KG[item.unit] ?? 1);
 
     if (product.stock != null && product.stock < convertedQty) {
       throw new Error(`Insufficient stock for "${product.name}". Only ${product.stock} available.`);
     }
+
+    normalized.push({
+      product_id: item.product_id,
+      product_name: product.name,
+      unit: item.unit,
+      price: unitPrice,
+      quantity: item.quantity,
+    });
   }
+
+  return { subtotal, normalized };
 }
 
 const callRpc = (admin: Admin, fn: string, params: Record<string, unknown>) =>
@@ -176,10 +243,24 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
     const { keyId, keySecret } = getRazorpayCredentials();
     const admin = await getAdminClient();
 
-    // Pre-validate stock before taking payment.
-    await checkStock(admin, data.items);
+    // Enforce the orders-open switch server-side too (the UI can be bypassed).
+    const { data: openSetting } = await admin
+      .from("settings")
+      .select("value")
+      .eq("key", "orders_open")
+      .maybeSingle();
+    if (openSetting?.value === "false") {
+      throw new Error("Orders are currently closed");
+    }
 
-    const amountPaise = Math.round(data.amount * 100);
+    // Validate items and compute the total from DB prices — the client's
+    // amount is never trusted. Also re-checks stock before taking payment.
+    const { subtotal, normalized } = await validateItemsAndPrice(admin, data.items);
+    const serverTotal = calculatePriceBreakdown(subtotal).total;
+    const amountPaise = Math.round(serverTotal * 100);
+    if (!Number.isFinite(amountPaise) || amountPaise <= 0) {
+      throw new Error("Invalid amount");
+    }
     const receipt = `rcpt_${Date.now()}`;
 
     const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
@@ -223,7 +304,7 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
         block_id: data.order.block_id,
         community_name: data.order.community_name,
         block_name: data.order.block_name,
-        total: data.amount,
+        total: serverTotal,
         status: "pending",
         payment_status: "pending",
         razorpay_order_id: rzpOrder.id,
@@ -236,7 +317,7 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
     }
 
     const { error: piErr } = await admin.from("order_items").insert(
-      data.items.map((i) => ({
+      normalized.map((i) => ({
         order_id: pendingOrder.id,
         product_id: i.product_id,
         product_name: i.product_name,
@@ -301,7 +382,7 @@ export const placePaidOrder = createServerFn({ method: "POST" })
     // The order row was created before payment (see createRazorpayOrder).
     const { data: existingOrder } = await admin
       .from("orders")
-      .select("id, order_number, payment_status")
+      .select("id, order_number, payment_status, total")
       .eq("razorpay_order_id", payment.razorpay_order_id)
       .maybeSingle();
 
@@ -345,7 +426,10 @@ export const placePaidOrder = createServerFn({ method: "POST" })
     if (rzpPayment.order_id !== payment.razorpay_order_id) {
       throw new Error("Payment does not belong to this order");
     }
-    if (rzpPayment.currency !== "INR" || rzpPayment.amount !== Math.round(order.total * 100)) {
+    // Verify against the DB total when the order was pre-created (server
+    // computed); only fall back to the client total for legacy payments.
+    const expectedTotal = existingOrder ? Number(existingOrder.total) : order.total;
+    if (rzpPayment.currency !== "INR" || rzpPayment.amount !== Math.round(expectedTotal * 100)) {
       throw new Error("Payment amount mismatch");
     }
 
@@ -390,7 +474,7 @@ export const placePaidOrder = createServerFn({ method: "POST" })
           razorpay_signature: payment.razorpay_signature,
         })
         .eq("id", existingOrder.id)
-        .eq("payment_status", "pending")
+        .in("payment_status", ["pending", "failed"])
         .select("id, order_number");
 
       if (uErr) {

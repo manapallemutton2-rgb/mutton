@@ -63,6 +63,7 @@ export function AppHeader({ title }: { title?: string }) {
         .from("orders")
         .select("*")
         .eq("phone", phone)
+        .in("payment_status", ["paid", "unpaid"])
         .order("created_at", { ascending: false });
       if (error) {
         console.error("Failed to load orders:", error);
@@ -81,7 +82,8 @@ export function AppHeader({ title }: { title?: string }) {
       const { data: orderIds, error: idsErr } = await supabase
         .from("orders")
         .select("id")
-        .eq("phone", phone);
+        .eq("phone", phone)
+        .in("payment_status", ["paid", "unpaid"]);
       if (idsErr || !orderIds || orderIds.length === 0) return [];
       const ids = orderIds.map((o: { id: string }) => o.id);
       const { data, error } = await supabase.from("order_items").select("*").in("order_id", ids);
