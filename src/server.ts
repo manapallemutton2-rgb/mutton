@@ -2,6 +2,7 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { handleRazorpayWebhook } from "./lib/razorpay-webhook.server";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -46,6 +47,18 @@ function isH3SwallowedErrorBody(body: string): boolean {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    // Razorpay webhook — handled before SSR so it always gets a plain
+    // status-code response (Razorpay retries anything that isn't 2xx).
+    const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname === "/api/razorpay-webhook") {
+      try {
+        return await handleRazorpayWebhook(request);
+      } catch (error) {
+        console.error("Razorpay webhook failed:", error);
+        return new Response("Webhook error", { status: 500 });
+      }
+    }
+
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);

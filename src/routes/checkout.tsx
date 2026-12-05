@@ -242,6 +242,18 @@ function CheckoutPage() {
       const rzpOrder = await createRazorpayOrder({
         data: {
           amount: total,
+          order: {
+            phone,
+            customer_name: customerName,
+            flat_no: flatNo,
+            alt_phone: altPhone || null,
+            packing_note: packingNote || null,
+            community_id: communityId,
+            block_id: blockId,
+            community_name: community.name,
+            block_name: block.name,
+            total,
+          },
           items: items.map((i) => ({
             product_id: i.product_id,
             product_name: i.name,

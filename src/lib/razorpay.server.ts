@@ -6,6 +6,8 @@ async function getAdminClient() {
   return supabaseAdmin;
 }
 
+type Admin = Awaited<ReturnType<typeof getAdminClient>>;
+
 type OrderItemInput = {
   product_id: string;
   product_name: string;
@@ -49,10 +51,7 @@ function getRazorpayCredentials() {
   return { keyId, keySecret };
 }
 
-async function checkStock(
-  admin: Awaited<ReturnType<typeof getAdminClient>>,
-  items: OrderItemInput[],
-) {
+async function checkStock(admin: Admin, items: OrderItemInput[]) {
   for (const item of items) {
     const { data: product, error } = await admin
       .from("products")
@@ -73,16 +72,105 @@ async function checkStock(
   }
 }
 
+const callRpc = (admin: Admin, fn: string, params: Record<string, unknown>) =>
+  (
+    admin as unknown as {
+      rpc: (
+        fn: string,
+        params: Record<string, unknown>,
+      ) => Promise<{ data: unknown; error: unknown }>;
+    }
+  ).rpc(fn, params);
+
+/**
+ * Deduct stock for every item of an order (reads order_items from the DB).
+ * Restores anything already deducted if one of the items fails.
+ * THROWS on failure — callers decide what to do with the (already paid) order.
+ */
+export async function deductOrderStock(admin: Admin, orderId: string): Promise<void> {
+  const { data: rows, error } = await admin
+    .from("order_items")
+    .select("product_id, product_name, unit, quantity")
+    .eq("order_id", orderId);
+  if (error) {
+    throw new Error(error.message);
+  }
+  if (!rows || rows.length === 0) return;
+
+  const deducted: { product_id: string; quantity: number }[] = [];
+
+  for (const item of rows) {
+    const productId = item.product_id;
+    if (!productId) continue;
+
+    const { data: product } = await admin
+      .from("products")
+      .select("unit")
+      .eq("id", productId)
+      .single();
+
+    const productUnit = product?.unit || "kg";
+    const isPiece = productUnit === "piece" || productUnit === "dozen" || productUnit === "tray";
+    const convertedQty = isPiece ? item.quantity : item.quantity * (UNIT_TO_KG[item.unit] ?? 1);
+
+    const { data: updated, error: sErr } = await callRpc(admin, "deduct_product_stock", {
+      p_product_id: productId,
+      p_quantity: convertedQty,
+    });
+
+    if (sErr) {
+      for (const d of deducted) {
+        await callRpc(admin, "restore_product_stock", {
+          p_product_id: d.product_id,
+          p_quantity: d.quantity,
+        });
+      }
+      throw new Error(`Stock error: ${(sErr as { message?: string })?.message || "Unknown"}`);
+    }
+
+    const result = Array.isArray(updated)
+      ? (updated as Record<string, unknown>[])[0]
+      : (updated as Record<string, unknown>);
+    if (!result || !result.success) {
+      for (const d of deducted) {
+        await callRpc(admin, "restore_product_stock", {
+          p_product_id: d.product_id,
+          p_quantity: d.quantity,
+        });
+      }
+      const productName = (result?.product_name as string) || item.product_name;
+      throw new Error(
+        `Insufficient stock for "${productName}". Only ${(result?.available ?? 0) as number} available.`,
+      );
+    }
+
+    deducted.push({ product_id: productId, quantity: convertedQty });
+  }
+}
+
 export const createRazorpayOrder = createServerFn({ method: "POST" })
   .validator((data: unknown) => {
-    const d = data as { amount: number; items: OrderItemInput[] };
+    const d = data as { amount: number; items: OrderItemInput[]; order: OrderInput };
     if (!d || typeof d.amount !== "number" || !Number.isFinite(d.amount) || d.amount <= 0) {
       throw new Error("Invalid amount");
     }
     if (!Array.isArray(d.items) || d.items.length === 0) {
       throw new Error("Cart is empty");
     }
-    return { amount: d.amount, items: d.items };
+    const o = d.order;
+    if (
+      !o ||
+      typeof o.phone !== "string" ||
+      !o.phone.trim() ||
+      typeof o.customer_name !== "string" ||
+      !o.customer_name.trim() ||
+      typeof o.flat_no !== "string" ||
+      typeof o.community_id !== "string" ||
+      typeof o.block_id !== "string"
+    ) {
+      throw new Error("Invalid order data");
+    }
+    return { amount: d.amount, items: d.items, order: o };
   })
   .handler(async ({ data }) => {
     const { keyId, keySecret } = getRazorpayCredentials();
@@ -105,6 +193,7 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
         amount: amountPaise,
         currency: "INR",
         receipt,
+        capture: "automatic",
         notes: { source: "manapalle-products" },
       }),
     });
@@ -120,11 +209,55 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
       currency: string;
     };
 
+    // Save the order BEFORE taking payment so the payment.captured webhook can
+    // complete it even if the browser never calls back (tab closed, network
+    // drop, etc.). The order stays "pending" until the payment is confirmed.
+    const { data: pendingOrder, error: pErr } = await admin
+      .from("orders")
+      .insert({
+        phone: data.order.phone,
+        customer_name: data.order.customer_name,
+        flat_no: data.order.flat_no,
+        alt_phone: data.order.alt_phone,
+        packing_note: data.order.packing_note,
+        community_id: data.order.community_id,
+        block_id: data.order.block_id,
+        community_name: data.order.community_name,
+        block_name: data.order.block_name,
+        total: data.amount,
+        status: "pending",
+        payment_status: "pending",
+        razorpay_order_id: rzpOrder.id,
+      })
+      .select()
+      .single();
+
+    if (pErr || !pendingOrder) {
+      throw new Error(pErr?.message || "Failed to create order");
+    }
+
+    const { error: piErr } = await admin.from("order_items").insert(
+      data.items.map((i) => ({
+        order_id: pendingOrder.id,
+        product_id: i.product_id,
+        product_name: i.product_name,
+        unit: i.unit,
+        price: i.price,
+        quantity: i.quantity,
+      })),
+    );
+    if (piErr) {
+      // No money has been taken yet — safe to roll back.
+      await admin.from("orders").delete().eq("id", pendingOrder.id);
+      throw new Error(piErr.message);
+    }
+
     return {
       orderId: rzpOrder.id,
       amount: rzpOrder.amount,
       currency: rzpOrder.currency,
       keyId,
+      orderNumber: pendingOrder.order_number,
     };
   });
 
@@ -166,13 +299,27 @@ export const placePaidOrder = createServerFn({ method: "POST" })
 
     const admin = await getAdminClient();
 
-    // Prevent reuse of the same payment.
-    const { data: existing } = await admin
+    // The order row was created before payment (see createRazorpayOrder).
+    const { data: existingOrder } = await admin
+      .from("orders")
+      .select("id, order_number, payment_status")
+      .eq("razorpay_order_id", payment.razorpay_order_id)
+      .maybeSingle();
+
+    // Idempotent: the webhook (or an earlier retry) may have already completed
+    // this order — just report success so the customer still sees the
+    // confirmation screen.
+    if (existingOrder && existingOrder.payment_status === "paid") {
+      return { success: true, orderNumber: existingOrder.order_number };
+    }
+
+    // Prevent reuse of the same payment on a *different* order.
+    const { data: reused } = await admin
       .from("orders")
       .select("id")
       .eq("razorpay_payment_id", payment.razorpay_payment_id)
       .maybeSingle();
-    if (existing) {
+    if (reused && reused.id !== existingOrder?.id) {
       throw new Error("This payment has already been used for an order");
     }
 
@@ -202,123 +349,102 @@ export const placePaidOrder = createServerFn({ method: "POST" })
     if (rzpPayment.currency !== "INR" || rzpPayment.amount !== Math.round(order.total * 100)) {
       throw new Error("Payment amount mismatch");
     }
-    if (rzpPayment.status !== "captured" && rzpPayment.status !== "authorized") {
+    if (rzpPayment.status !== "captured") {
       throw new Error(`Payment not completed (status: ${rzpPayment.status})`);
     }
 
-    // Create order.
-    const { data: createdOrder, error: oErr } = await admin
-      .from("orders")
-      .insert({
-        phone: order.phone,
-        customer_name: order.customer_name,
-        flat_no: order.flat_no,
-        alt_phone: order.alt_phone,
-        packing_note: order.packing_note,
-        community_id: order.community_id,
-        block_id: order.block_id,
-        community_name: order.community_name,
-        block_name: order.block_name,
-        total: order.total,
-        status: "paid",
-        payment_status: "paid",
-        payment_method: "razorpay",
-        razorpay_order_id: payment.razorpay_order_id,
-        razorpay_payment_id: payment.razorpay_payment_id,
-        razorpay_signature: payment.razorpay_signature,
-      })
-      .select()
-      .single();
+    let orderNumber: string;
+    let orderId: string;
 
-    if (oErr || !createdOrder) {
-      throw new Error(oErr?.message || "Failed to create order");
-    }
+    if (existingOrder) {
+      // Mark the pre-created order as paid. The `.eq("payment_status",
+      // "pending")` makes this an atomic claim — if the webhook won the race
+      // we get 0 rows back and just report success.
+      const { data: updatedRows, error: uErr } = await admin
+        .from("orders")
+        .update({
+          status: "paid",
+          payment_status: "paid",
+          payment_method: "razorpay",
+          razorpay_payment_id: payment.razorpay_payment_id,
+          razorpay_signature: payment.razorpay_signature,
+        })
+        .eq("id", existingOrder.id)
+        .eq("payment_status", "pending")
+        .select("id, order_number");
 
-    // Insert order items.
-    const orderItems = items.map((i) => ({
-      order_id: createdOrder.id,
-      product_id: i.product_id,
-      product_name: i.product_name,
-      unit: i.unit,
-      price: i.price,
-      quantity: i.quantity,
-    }));
-
-    const { error: iErr } = await admin.from("order_items").insert(orderItems);
-    if (iErr) {
-      await admin.from("orders").delete().eq("id", createdOrder.id);
-      throw new Error(iErr.message);
-    }
-
-    // Deduct stock (restore on failure).
-    const callRpc = (fn: string, params: Record<string, unknown>) =>
-      (
-        admin as unknown as {
-          rpc: (
-            fn: string,
-            params: Record<string, unknown>,
-          ) => Promise<{ data: unknown; error: unknown }>;
+      if (uErr) {
+        throw new Error(uErr.message);
+      }
+      if (!updatedRows || updatedRows.length === 0) {
+        const { data: cur } = await admin
+          .from("orders")
+          .select("id, order_number, payment_status")
+          .eq("razorpay_order_id", payment.razorpay_order_id)
+          .maybeSingle();
+        if (cur?.payment_status === "paid") {
+          return { success: true, orderNumber: cur.order_number };
         }
-      ).rpc(fn, params);
-
-    const convertedItems: { product_id: string; product_name: string; convertedQty: number }[] = [];
-
-    for (const item of items) {
-      const { data: product } = await admin
-        .from("products")
-        .select("unit")
-        .eq("id", item.product_id)
+        throw new Error("Failed to update order");
+      }
+      orderId = updatedRows[0].id;
+      orderNumber = updatedRows[0].order_number;
+      // order_items were already inserted before payment — nothing to insert.
+    } else {
+      // Fallback: the order wasn't saved up-front (e.g. a payment started
+      // before this deploy). Create it now.
+      const { data: createdOrder, error: oErr } = await admin
+        .from("orders")
+        .insert({
+          phone: order.phone,
+          customer_name: order.customer_name,
+          flat_no: order.flat_no,
+          alt_phone: order.alt_phone,
+          packing_note: order.packing_note,
+          community_id: order.community_id,
+          block_id: order.block_id,
+          community_name: order.community_name,
+          block_name: order.block_name,
+          total: order.total,
+          status: "paid",
+          payment_status: "paid",
+          payment_method: "razorpay",
+          razorpay_order_id: payment.razorpay_order_id,
+          razorpay_payment_id: payment.razorpay_payment_id,
+          razorpay_signature: payment.razorpay_signature,
+        })
+        .select()
         .single();
 
-      const productUnit = product?.unit || "kg";
-      const isPiece = productUnit === "piece" || productUnit === "dozen" || productUnit === "tray";
-      const convertedQty = isPiece ? item.quantity : item.quantity * (UNIT_TO_KG[item.unit] ?? 1);
+      if (oErr || !createdOrder) {
+        throw new Error(oErr?.message || "Failed to create order");
+      }
+      orderId = createdOrder.id;
+      orderNumber = createdOrder.order_number;
 
-      convertedItems.push({
-        product_id: item.product_id,
-        product_name: item.product_name,
-        convertedQty,
-      });
+      const { error: iErr } = await admin.from("order_items").insert(
+        items.map((i) => ({
+          order_id: createdOrder.id,
+          product_id: i.product_id,
+          product_name: i.product_name,
+          unit: i.unit,
+          price: i.price,
+          quantity: i.quantity,
+        })),
+      );
+      if (iErr) {
+        // The payment is captured and the order exists — NEVER delete it.
+        console.error("Failed to insert order items for paid order", orderNumber, iErr);
+      }
     }
 
-    const deducted: { product_id: string; quantity: number }[] = [];
-
-    for (const ci of convertedItems) {
-      const { data: updated, error: sErr } = await callRpc("deduct_product_stock", {
-        p_product_id: ci.product_id,
-        p_quantity: ci.convertedQty,
-      });
-
-      if (sErr) {
-        for (const d of deducted) {
-          await callRpc("restore_product_stock", {
-            p_product_id: d.product_id,
-            p_quantity: d.quantity,
-          });
-        }
-        await admin.from("orders").delete().eq("id", createdOrder.id);
-        throw new Error(`Stock error: ${(sErr as { message?: string })?.message || "Unknown"}`);
-      }
-
-      const result = Array.isArray(updated)
-        ? (updated as Record<string, unknown>[])[0]
-        : (updated as Record<string, unknown>);
-      if (!result || !result.success) {
-        for (const d of deducted) {
-          await callRpc("restore_product_stock", {
-            p_product_id: d.product_id,
-            p_quantity: d.quantity,
-          });
-        }
-        await admin.from("orders").delete().eq("id", createdOrder.id);
-        const productName = (result?.product_name as string) || ci.product_name;
-        throw new Error(
-          `Insufficient stock for "${productName}". Only ${(result?.available ?? 0) as number} available.`,
-        );
-      }
-
-      deducted.push({ product_id: ci.product_id, quantity: ci.convertedQty });
+    // Deduct stock. The payment is captured and the order is saved, so a stock
+    // problem must NOT delete the order — log it for manual handling instead.
+    try {
+      await deductOrderStock(admin, orderId);
+    } catch (stockErr) {
+      console.error("Stock deduction failed for paid order", orderNumber, stockErr);
     }
 
-    return { success: true, orderNumber: createdOrder.order_number };
+    return { success: true, orderNumber };
   });
