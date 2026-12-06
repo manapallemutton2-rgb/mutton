@@ -215,6 +215,110 @@ export async function deductOrderStock(admin: Admin, orderId: string): Promise<v
   }
 }
 
+/** Row shape of public.pending_orders (pre-payment staging, no MM number). */
+export type PendingRow = {
+  id: string;
+  razorpay_order_id?: string | null;
+  phone: string;
+  customer_name: string;
+  flat_no: string;
+  alt_phone: string | null;
+  packing_note: string | null;
+  community_id: string | null;
+  block_id: string | null;
+  community_name: string | null;
+  block_name: string | null;
+  total: number;
+  /** jsonb column — validated with Array.isArray at runtime. */
+  items: unknown;
+  payment_status?: string;
+};
+
+/**
+ * Creates the real order (+ items, MM number) from a claimed staging row.
+ * Called exactly once per payment, after the atomic pending→completed claim,
+ * from either the webhook or the browser callback — never both.
+ * THROWS on failure; callers revert the staging claim so a retry can work.
+ */
+export async function createOrderFromPending(
+  admin: Admin,
+  pending: PendingRow,
+  payment: { id: string; signature?: string | null },
+): Promise<{ orderId: string; orderNumber: string }> {
+  const { data: createdOrder, error: oErr } = await admin
+    .from("orders")
+    .insert({
+      phone: pending.phone,
+      customer_name: pending.customer_name,
+      flat_no: pending.flat_no,
+      alt_phone: pending.alt_phone,
+      packing_note: pending.packing_note,
+      community_id: pending.community_id,
+      block_id: pending.block_id,
+      community_name: pending.community_name ?? "",
+      block_name: pending.block_name ?? "",
+      total: Number(pending.total),
+      status: "paid",
+      payment_status: "paid",
+      payment_method: "razorpay",
+      razorpay_order_id: pending.razorpay_order_id ?? null,
+      razorpay_payment_id: payment.id,
+      razorpay_signature: payment.signature ?? null,
+    })
+    .select()
+    .single();
+  if (oErr || !createdOrder) {
+    throw new Error(oErr?.message || "Failed to create order");
+  }
+
+  const items = Array.isArray(pending.items) ? (pending.items as NormalizedItem[]) : [];
+  if (items.length > 0) {
+    const { error: iErr } = await admin.from("order_items").insert(
+      items.map((i) => ({
+        order_id: createdOrder.id,
+        product_id: i.product_id,
+        product_name: i.product_name,
+        unit: i.unit,
+        price: i.price,
+        quantity: i.quantity,
+      })),
+    );
+    if (iErr) {
+      // The payment is captured and the order exists — NEVER delete it.
+      console.error("Failed to insert order items for paid order", createdOrder.order_number, iErr);
+    }
+  }
+
+  return { orderId: createdOrder.id, orderNumber: createdOrder.order_number };
+}
+
+/**
+ * Waits briefly for the paid order to appear — used when the OTHER path
+ * (webhook vs browser) won the atomic claim and is mid-insert.
+ * Returns the paid order, or null if it never showed up.
+ */
+export async function waitForPaidOrder(
+  admin: Admin,
+  razorpayOrderId: string,
+  tries = 5,
+  delayMs = 400,
+): Promise<{ id: string; order_number: string } | null> {
+  for (let i = 0; i < tries; i++) {
+    const { data } = await admin
+      .from("orders")
+      .select("id, order_number, payment_status")
+      .eq("razorpay_order_id", razorpayOrderId)
+      .maybeSingle();
+    if (data?.payment_status === "paid") {
+      return { id: data.id, order_number: data.order_number };
+    }
+    if (i < tries - 1) {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  return null;
+}
+
 export const createRazorpayOrder = createServerFn({ method: "POST" })
   .validator((data: unknown) => {
     const d = data as { amount: number; items: OrderItemInput[]; order: OrderInput };
@@ -290,47 +394,76 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
       currency: string;
     };
 
-    // Save the order BEFORE taking payment so the payment.captured webhook can
-    // complete it even if the browser never calls back (tab closed, network
-    // drop, etc.). The order stays "pending" until the payment is confirmed.
-    const { data: pendingOrder, error: pErr } = await admin
-      .from("orders")
-      .insert({
-        phone: data.order.phone,
-        customer_name: data.order.customer_name,
-        flat_no: data.order.flat_no,
-        alt_phone: data.order.alt_phone,
-        packing_note: data.order.packing_note,
-        community_id: data.order.community_id,
-        block_id: data.order.block_id,
-        community_name: data.order.community_name,
-        block_name: data.order.block_name,
-        total: serverTotal,
-        status: "pending",
-        payment_status: "pending",
-        razorpay_order_id: rzpOrder.id,
-      })
-      .select()
-      .single();
+    // Save the attempt BEFORE taking payment so the payment.captured webhook
+    // can complete it even if the browser never calls back. It goes to the
+    // pending_orders staging table — the MM order number is only generated
+    // when the real orders row is inserted after the money is confirmed, so
+    // failed/abandoned payments never get an MM number.
+    const stagingPayload = {
+      phone: data.order.phone,
+      customer_name: data.order.customer_name,
+      flat_no: data.order.flat_no,
+      alt_phone: data.order.alt_phone,
+      packing_note: data.order.packing_note,
+      community_id: data.order.community_id,
+      block_id: data.order.block_id,
+      community_name: data.order.community_name,
+      block_name: data.order.block_name,
+      total: serverTotal,
+      items: normalized,
+      razorpay_order_id: rzpOrder.id,
+      payment_status: "pending",
+    };
 
-    if (pErr || !pendingOrder) {
-      throw new Error(pErr?.message || "Failed to create order");
-    }
+    const { error: sErr } = await admin.from("pending_orders").insert(stagingPayload);
 
-    const { error: piErr } = await admin.from("order_items").insert(
-      normalized.map((i) => ({
-        order_id: pendingOrder.id,
-        product_id: i.product_id,
-        product_name: i.product_name,
-        unit: i.unit,
-        price: i.price,
-        quantity: i.quantity,
-      })),
-    );
-    if (piErr) {
-      // No money has been taken yet — safe to roll back.
-      await admin.from("orders").delete().eq("id", pendingOrder.id);
-      throw new Error(piErr.message);
+    if (sErr) {
+      const tableMissing = sErr.code === "42P01" || /does not exist/i.test(sErr.message || "");
+      if (!tableMissing) {
+        throw new Error(sErr.message);
+      }
+
+      // Migration 014 not applied yet — legacy fallback: placeholder row in
+      // orders (gets an MM number up-front). Same behaviour as before.
+      const { data: pendingOrder, error: pErr } = await admin
+        .from("orders")
+        .insert({
+          phone: data.order.phone,
+          customer_name: data.order.customer_name,
+          flat_no: data.order.flat_no,
+          alt_phone: data.order.alt_phone,
+          packing_note: data.order.packing_note,
+          community_id: data.order.community_id,
+          block_id: data.order.block_id,
+          community_name: data.order.community_name,
+          block_name: data.order.block_name,
+          total: serverTotal,
+          status: "pending",
+          payment_status: "pending",
+          razorpay_order_id: rzpOrder.id,
+        })
+        .select()
+        .single();
+
+      if (pErr || !pendingOrder) {
+        throw new Error(pErr?.message || "Failed to create order");
+      }
+
+      const { error: piErr } = await admin.from("order_items").insert(
+        normalized.map((i) => ({
+          order_id: pendingOrder.id,
+          product_id: i.product_id,
+          product_name: i.product_name,
+          unit: i.unit,
+          price: i.price,
+          quantity: i.quantity,
+        })),
+      );
+      if (piErr) {
+        // No money has been taken yet — safe to roll back.
+        await admin.from("orders").delete().eq("id", pendingOrder.id);
+        throw new Error(piErr.message);
+      }
     }
 
     return {
@@ -338,7 +471,6 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
       amount: rzpOrder.amount,
       currency: rzpOrder.currency,
       keyId,
-      orderNumber: pendingOrder.order_number,
     };
   });
 
@@ -380,7 +512,20 @@ export const placePaidOrder = createServerFn({ method: "POST" })
 
     const admin = await getAdminClient();
 
-    // The order row was created before payment (see createRazorpayOrder).
+    // Preferred path: the attempt was saved in pending_orders before payment
+    // (no MM number exists until the money is confirmed).
+    const { data: staging, error: stgErr } = await admin
+      .from("pending_orders")
+      .select(
+        "id, razorpay_order_id, phone, customer_name, flat_no, alt_phone, packing_note, community_id, block_id, community_name, block_name, total, items, payment_status",
+      )
+      .eq("razorpay_order_id", payment.razorpay_order_id)
+      .maybeSingle();
+    if (stgErr) {
+      throw new Error(stgErr.message);
+    }
+
+    // Legacy placeholder row (created before migration 014 was applied).
     const { data: existingOrder } = await admin
       .from("orders")
       .select("id, order_number, payment_status, total")
@@ -392,6 +537,16 @@ export const placePaidOrder = createServerFn({ method: "POST" })
     // confirmation screen.
     if (existingOrder && existingOrder.payment_status === "paid") {
       return { success: true, orderNumber: existingOrder.order_number };
+    }
+
+    // The webhook claimed the staging row and is inserting the order right
+    // now — wait for it instead of racing it.
+    if (staging && staging.payment_status === "completed") {
+      const won = await waitForPaidOrder(admin, payment.razorpay_order_id);
+      if (won) {
+        return { success: true, orderNumber: won.order_number };
+      }
+      throw new Error("Payment received — the order is being confirmed shortly");
     }
 
     // Prevent reuse of the same payment on a *different* order.
@@ -427,9 +582,14 @@ export const placePaidOrder = createServerFn({ method: "POST" })
     if (rzpPayment.order_id !== payment.razorpay_order_id) {
       throw new Error("Payment does not belong to this order");
     }
-    // Verify against the DB total when the order was pre-created (server
-    // computed); only fall back to the client total for legacy payments.
-    const expectedTotal = existingOrder ? Number(existingOrder.total) : order.total;
+    // Verify against the server-computed total (staging row first, then the
+    // legacy placeholder); only fall back to the client total for payments
+    // started before either existed.
+    const expectedTotal = staging
+      ? Number(staging.total)
+      : existingOrder
+        ? Number(existingOrder.total)
+        : order.total;
     if (rzpPayment.currency !== "INR" || rzpPayment.amount !== Math.round(expectedTotal * 100)) {
       throw new Error("Payment amount mismatch");
     }
@@ -461,7 +621,49 @@ export const placePaidOrder = createServerFn({ method: "POST" })
     let orderNumber: string;
     let orderId: string;
 
-    if (existingOrder) {
+    if (staging) {
+      // Atomic claim on the staging row: only one of {webhook, browser} can
+      // flip pending/failed → completed, so the order is created exactly once
+      // (and orders.razorpay_order_id is UNIQUE as a final backstop).
+      const { data: claimed, error: cErr } = await admin
+        .from("pending_orders")
+        .update({
+          payment_status: "completed",
+          razorpay_payment_id: payment.razorpay_payment_id,
+        })
+        .eq("id", staging.id)
+        .in("payment_status", ["pending", "failed"])
+        .select("id");
+      if (cErr) {
+        throw new Error(cErr.message);
+      }
+
+      if (!claimed || claimed.length === 0) {
+        // The webhook won the race — wait for its order to appear.
+        const won = await waitForPaidOrder(admin, payment.razorpay_order_id);
+        if (won) {
+          return { success: true, orderNumber: won.order_number };
+        }
+        throw new Error("Payment received — the order is being confirmed shortly");
+      }
+
+      try {
+        const created = await createOrderFromPending(admin, staging, {
+          id: payment.razorpay_payment_id,
+          signature: payment.razorpay_signature,
+        });
+        orderId = created.orderId;
+        orderNumber = created.orderNumber;
+      } catch (createErr) {
+        // Undo the claim so the webhook (or a retry) can create the order.
+        await admin
+          .from("pending_orders")
+          .update({ payment_status: "pending" })
+          .eq("id", staging.id)
+          .eq("payment_status", "completed");
+        throw createErr;
+      }
+    } else if (existingOrder) {
       // Mark the pre-created order as paid. The `.eq("payment_status",
       // "pending")` makes this an atomic claim — if the webhook won the race
       // we get 0 rows back and just report success.

@@ -184,6 +184,63 @@ export type Database = {
           },
         ];
       };
+      pending_orders: {
+        Row: {
+          alt_phone: string | null;
+          block_id: string | null;
+          block_name: string | null;
+          community_id: string | null;
+          community_name: string | null;
+          created_at: string;
+          customer_name: string;
+          flat_no: string;
+          id: string;
+          items: Json;
+          packing_note: string | null;
+          payment_status: string;
+          phone: string;
+          razorpay_order_id: string;
+          razorpay_payment_id: string | null;
+          total: number;
+        };
+        Insert: {
+          alt_phone?: string | null;
+          block_id?: string | null;
+          block_name?: string | null;
+          community_id?: string | null;
+          community_name?: string | null;
+          created_at?: string;
+          customer_name: string;
+          flat_no: string;
+          id?: string;
+          items: Json;
+          packing_note?: string | null;
+          payment_status?: string;
+          phone: string;
+          razorpay_order_id: string;
+          razorpay_payment_id?: string | null;
+          total: number;
+        };
+        Update: {
+          alt_phone?: string | null;
+          block_id?: string | null;
+          block_name?: string | null;
+          community_id?: string | null;
+          community_name?: string | null;
+          created_at?: string;
+          customer_name?: string;
+          flat_no?: string;
+          id?: string;
+          items?: Json;
+          packing_note?: string | null;
+          payment_status?: string;
+          phone?: string;
+          razorpay_order_id?: string;
+          razorpay_payment_id?: string | null;
+          total?: number;
+        };
+        Relationships: [];
+      };
       products: {
         Row: {
           active: boolean;

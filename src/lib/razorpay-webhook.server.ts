@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "crypto";
-import { deductOrderStock } from "@/lib/razorpay.server";
+import { createOrderFromPending, deductOrderStock, waitForPaidOrder } from "@/lib/razorpay.server";
 
 async function getAdminClient() {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -63,21 +63,110 @@ export async function handleRazorpayWebhook(request: Request): Promise<Response>
 
   const admin = await getAdminClient();
 
-  // Payment failed (bank error, wrong OTP, etc.) — mark the placeholder so it
-  // can never be mistaken for a real order. Never touch an already-paid order.
+  // Payment failed (bank error, wrong OTP, etc.) — mark the attempt so it
+  // stays inert. Never touch an already-paid order. In the staging flow the
+  // failure lives only in pending_orders (no MM number was ever created);
+  // the orders update covers legacy placeholders from before migration 014.
   if (event.event === "payment.failed") {
     const { error: fErr } = await admin
-      .from("orders")
+      .from("pending_orders")
       .update({ payment_status: "failed" })
       .eq("razorpay_order_id", p.order_id)
       .eq("payment_status", "pending");
     if (fErr) {
-      console.error("WEBHOOK: failed to mark payment failed", fErr);
+      console.error("WEBHOOK: failed to mark staging attempt failed", fErr);
+      return new Response("error", { status: 500 });
+    }
+    const { error: lErr } = await admin
+      .from("orders")
+      .update({ payment_status: "failed" })
+      .eq("razorpay_order_id", p.order_id)
+      .eq("payment_status", "pending");
+    if (lErr) {
+      console.error("WEBHOOK: failed to mark payment failed", lErr);
       return new Response("error", { status: 500 });
     }
     return new Response("ok", { status: 200 });
   }
 
+  // ---- payment.captured, staging flow (attempt saved in pending_orders) ----
+  const { data: staging, error: stgErr } = await admin
+    .from("pending_orders")
+    .select(
+      "id, razorpay_order_id, phone, customer_name, flat_no, alt_phone, packing_note, community_id, block_id, community_name, block_name, total, items, payment_status",
+    )
+    .eq("razorpay_order_id", p.order_id)
+    .maybeSingle();
+
+  if (stgErr) {
+    console.error("WEBHOOK: failed to load staging row", stgErr);
+    return new Response("error", { status: 500 }); // Razorpay retries
+  }
+
+  if (staging) {
+    // Verify the money matches what we asked for before creating anything.
+    if (p.currency !== "INR" || p.amount !== Math.round(Number(staging.total) * 100)) {
+      console.error("WEBHOOK: amount mismatch — NOT creating order", {
+        paymentId: p.id,
+        stagingId: staging.id,
+        expected: staging.total,
+        got: p.amount,
+      });
+      return new Response("amount mismatch", { status: 500 });
+    }
+
+    if (staging.payment_status !== "completed") {
+      // Atomic claim: only one of {webhook, browser} may create the order.
+      const { data: claimed, error: cErr } = await admin
+        .from("pending_orders")
+        .update({ payment_status: "completed", razorpay_payment_id: p.id })
+        .eq("id", staging.id)
+        .in("payment_status", ["pending", "failed"])
+        .select("id");
+      if (cErr) {
+        console.error("WEBHOOK: failed to claim staging row", cErr);
+        return new Response("error", { status: 500 });
+      }
+
+      if (claimed && claimed.length > 0) {
+        let created: { orderId: string; orderNumber: string };
+        try {
+          created = await createOrderFromPending(admin, staging, { id: p.id });
+        } catch (createErr) {
+          // Undo the claim so a retry can create the order.
+          await admin
+            .from("pending_orders")
+            .update({ payment_status: "pending" })
+            .eq("id", staging.id)
+            .eq("payment_status", "completed");
+          console.error("WEBHOOK: failed to create order from staging", createErr);
+          return new Response("error", { status: 500 });
+        }
+        try {
+          await deductOrderStock(admin, created.orderId);
+        } catch (stockErr) {
+          // Money is captured and the order is saved — never fail the webhook
+          // over stock; log loudly so it can be handled manually.
+          console.error(
+            "WEBHOOK: stock deduction failed for paid order",
+            created.orderNumber,
+            stockErr,
+          );
+        }
+        return new Response("ok", { status: 200 });
+      }
+    }
+
+    // The browser callback claimed it and is inserting right now — wait for it.
+    const won = await waitForPaidOrder(admin, p.order_id);
+    if (won) {
+      return new Response("ok", { status: 200 });
+    }
+    console.error("WEBHOOK: staging claimed but paid order not found yet", p.order_id);
+    return new Response("processing", { status: 500 }); // Razorpay retries
+  }
+
+  // ---- Legacy: placeholder orders row created before migration 014 ----
   const { data: order, error: fErr } = await admin
     .from("orders")
     .select("id, order_number, total, payment_status")
@@ -89,9 +178,14 @@ export async function handleRazorpayWebhook(request: Request): Promise<Response>
     return new Response("error", { status: 500 }); // Razorpay retries
   }
 
-  // No order for this payment, or it's already completed (browser callback or
-  // an earlier delivery) — idempotent success.
-  if (!order || order.payment_status === "paid") {
+  // No staging row and no placeholder — nothing to attach this payment to.
+  if (!order) {
+    console.error("WEBHOOK: no order or staging row for payment", { paymentId: p.id, orderId: p.order_id });
+    return new Response("ok", { status: 200 });
+  }
+
+  // Already completed (browser callback or an earlier delivery) — idempotent.
+  if (order.payment_status === "paid") {
     return new Response("ok", { status: 200 });
   }
 
