@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { requireAdmin } from "@/lib/admin-auth.server";
 
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"];
 
@@ -11,7 +12,7 @@ function sanitizeFileName(name: string): string {
     .slice(0, 200);
 }
 
-export const adminUploadImage = createServerFn({ method: "POST" })
+export const adminUploadImage = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     if (

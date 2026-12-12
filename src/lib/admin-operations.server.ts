@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { requireAdmin } from "@/lib/admin-auth.server";
 
 async function getAdminClient() {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -10,7 +11,7 @@ type ProductUpdateInput = {
   updates: Record<string, unknown>;
 };
 
-export const adminUpdateProduct = createServerFn({ method: "POST" })
+export const adminUpdateProduct = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     if (typeof d.id !== "string") throw new Error("Invalid product id");
@@ -79,7 +80,7 @@ export const adminUpdateProduct = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminDeleteProduct = createServerFn({ method: "POST" })
+export const adminDeleteProduct = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     if (typeof d.id !== "string") throw new Error("Invalid product id");
@@ -92,7 +93,7 @@ export const adminDeleteProduct = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminInsertProduct = createServerFn({ method: "POST" })
+export const adminInsertProduct = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     const name = String(d.name || "").trim();
@@ -164,7 +165,7 @@ export const adminInsertProduct = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminUpdateSettings = createServerFn({ method: "POST" })
+export const adminUpdateSettings = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     if (typeof d.key !== "string") throw new Error("Invalid settings key");
@@ -180,7 +181,7 @@ export const adminUpdateSettings = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminInsertCommunity = createServerFn({ method: "POST" })
+export const adminInsertCommunity = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => ({ name: String((data as Record<string, unknown>).name || "") }))
   .handler(async ({ data }) => {
     const admin = await getAdminClient();
@@ -189,7 +190,7 @@ export const adminInsertCommunity = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminDeleteCommunity = createServerFn({ method: "POST" })
+export const adminDeleteCommunity = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => ({ id: String((data as Record<string, unknown>).id || "") }))
   .handler(async ({ data }) => {
     const admin = await getAdminClient();
@@ -198,7 +199,7 @@ export const adminDeleteCommunity = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminUpdateCommunity = createServerFn({ method: "POST" })
+export const adminUpdateCommunity = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     const id = String(d.id || "").trim();
@@ -214,7 +215,7 @@ export const adminUpdateCommunity = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminUpdateBlock = createServerFn({ method: "POST" })
+export const adminUpdateBlock = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     const id = String(d.id || "").trim();
@@ -230,7 +231,7 @@ export const adminUpdateBlock = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminInsertBlock = createServerFn({ method: "POST" })
+export const adminInsertBlock = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     return { community_id: String(d.community_id), name: String(d.name) };
@@ -242,7 +243,7 @@ export const adminInsertBlock = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminDeleteBlock = createServerFn({ method: "POST" })
+export const adminDeleteBlock = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => ({ id: String((data as Record<string, unknown>).id || "") }))
   .handler(async ({ data }) => {
     const admin = await getAdminClient();
@@ -252,7 +253,7 @@ export const adminDeleteBlock = createServerFn({ method: "POST" })
   });
 
 // Category operations
-export const adminInsertCategory = createServerFn({ method: "POST" })
+export const adminInsertCategory = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     const name = String(d.name || "").trim();
@@ -282,7 +283,7 @@ export const adminInsertCategory = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminUpdateCategory = createServerFn({ method: "POST" })
+export const adminUpdateCategory = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     if (typeof d.id !== "string") throw new Error("Invalid category id");
@@ -316,7 +317,7 @@ export const adminUpdateCategory = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminInsertSubcategory = createServerFn({ method: "POST" })
+export const adminInsertSubcategory = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     const name = String(d.name || "").trim();
@@ -342,7 +343,7 @@ export const adminInsertSubcategory = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminUpdateSubcategory = createServerFn({ method: "POST" })
+export const adminUpdateSubcategory = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     const id = String(d.id || "").trim();
@@ -380,7 +381,7 @@ export const adminUpdateSubcategory = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminDeleteSubcategory = createServerFn({ method: "POST" })
+export const adminDeleteSubcategory = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => ({ id: String((data as Record<string, unknown>).id || "") }))
   .handler(async ({ data }) => {
     const admin = await getAdminClient();
@@ -389,7 +390,7 @@ export const adminDeleteSubcategory = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminDeleteCategory = createServerFn({ method: "POST" })
+export const adminDeleteCategory = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => ({ id: String((data as Record<string, unknown>).id || "") }))
   .handler(async ({ data }) => {
     const admin = await getAdminClient();
@@ -398,7 +399,7 @@ export const adminDeleteCategory = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminDeleteOrder = createServerFn({ method: "POST" })
+export const adminDeleteOrder = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     if (typeof d.id !== "string") throw new Error("Invalid order id");
@@ -411,7 +412,7 @@ export const adminDeleteOrder = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminDeleteAllOrders = createServerFn({ method: "POST" })
+export const adminDeleteAllOrders = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator(() => ({}))
   .handler(async () => {
     const admin = await getAdminClient();
@@ -429,7 +430,7 @@ export const adminDeleteAllOrders = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminRemoveProductImage = createServerFn({ method: "POST" })
+export const adminRemoveProductImage = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     if (typeof d.productId !== "string") throw new Error("Invalid product id");
@@ -460,7 +461,7 @@ export const adminRemoveProductImage = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const adminDeleteStorageImage = createServerFn({ method: "POST" })
+export const adminDeleteStorageImage = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as Record<string, unknown>;
     if (typeof d.imageUrl !== "string" || !d.imageUrl) throw new Error("Invalid image url");
@@ -477,7 +478,7 @@ export const adminDeleteStorageImage = createServerFn({ method: "POST" })
     return { success: true };
   });
 
-export const recordSiteVisit = createServerFn({ method: "POST" })
+export const recordSiteVisit = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .handler(async () => {
     const admin = await getAdminClient();
     const { data } = await admin.from("settings").select("value").eq("key", "site_visits").maybeSingle();
@@ -487,6 +488,7 @@ export const recordSiteVisit = createServerFn({ method: "POST" })
     return { count: next };
   });
 
+// Public: called by the home page for every visitor (no admin session yet).
 export const recordSiteVisitor = createServerFn({ method: "POST" })
   .validator((data: unknown) => {
     const d = data as { visitorId: string };

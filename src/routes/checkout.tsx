@@ -9,7 +9,10 @@ import {
   Home,
   FileText,
   Truck,
-  MessageCircle,
+  Package,
+  Phone,
+  CreditCard,
+  Banknote,
 } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
@@ -18,9 +21,8 @@ import { CartItem, cartTotal, clearCart, getCart } from "@/lib/cart";
 import { calculatePriceBreakdown } from "@/lib/pricing";
 import { getPhone, getName } from "@/lib/session";
 import { isPrinterConnected, printReceipt as btPrintReceipt } from "@/lib/bt-printer";
-import { createRazorpayOrder, placePaidOrder } from "@/lib/razorpay.server";
+import { createRazorpayOrder, placePaidOrder, placeCodOrder } from "@/lib/razorpay.server";
 import { sendOrderWhatsApp } from "@/lib/send-whatsapp.server";
-import { buildOrderThankYouMessage, buildShopWaLink } from "@/lib/whatsapp";
 
 type Community = { id: string; name: string };
 type Block = { id: string; community_id: string; name: string };
@@ -57,9 +59,9 @@ function CheckoutPage() {
   const [doneItems, setDoneItems] = useState<
     { product_name: string; unit: string; price: number; quantity: number }[]
   >([]);
-  const [waLink, setWaLink] = useState("");
-  const [waStatus, setWaStatus] = useState<"sending" | "sent" | "manual" | "failed">("sending");
   const [isProcessing, setIsProcessing] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<"online" | "cod">("online");
+  const [doneMethod, setDoneMethod] = useState<"online" | "cod">("online");
 
   useEffect(() => {
     const update = () => {
@@ -135,20 +137,6 @@ function CheckoutPage() {
       price: i.price,
       quantity: i.quantity,
     }));
-    const orderInfo = {
-      order_number: orderNumber,
-      customer_name: customerName,
-      flat_no: flatNo,
-      phone: phone || "",
-      community_name: community?.name || "",
-      block_name: block?.name || "",
-      total: snapshotTotal,
-      packing_note: packingNote || null,
-    };
-    const fallbackMsg = buildOrderThankYouMessage(orderInfo, snapshotItems);
-    const fallbackLink = buildShopWaLink(fallbackMsg);
-    setWaLink(fallbackLink);
-    setWaStatus("sending");
 
     clearCart();
     setDone(orderNumber);
@@ -169,6 +157,8 @@ function CheckoutPage() {
     queryClient.invalidateQueries({ queryKey: ["orders"] });
     queryClient.invalidateQueries({ queryKey: ["products", "active"] });
 
+    // Thank-you + bill is sent automatically in the background — the success
+    // page deliberately shows no WhatsApp UI for it.
     sendOrderWhatsApp({
       data: {
         phone: phone || "",
@@ -181,21 +171,37 @@ function CheckoutPage() {
         packing_note: packingNote || null,
         items: snapshotItems,
       },
-    })
-      .then((res) => {
-        if (res.waLink) setWaLink(res.waLink);
-        setWaStatus(res.sent ? "sent" : res.reason === "not-configured" ? "manual" : "failed");
-      })
-      .catch(() => setWaStatus("failed"));
+    }).catch((err) => {
+      console.error("WhatsApp confirmation failed:", err);
+    });
   };
 
   const loadRazorpayScript = () => {
     return new Promise<boolean>((resolve, reject) => {
       if ((window as unknown as { Razorpay?: unknown }).Razorpay) return resolve(true);
+      // A blocker can stall the request forever (neither onload nor onerror),
+      // which used to leave the button stuck on "Processing Payment...".
+      const timer = window.setTimeout(() => {
+        reject(
+          new Error(
+            "Couldn't load the payment gateway. Check your connection, disable any ad-blocker, and try again.",
+          ),
+        );
+      }, 15000);
       const script = document.createElement("script");
       script.src = "https://checkout.razorpay.com/v1/checkout.js";
-      script.onload = () => resolve(true);
-      script.onerror = () => reject(new Error("Failed to load Razorpay checkout"));
+      script.onload = () => {
+        window.clearTimeout(timer);
+        resolve(true);
+      };
+      script.onerror = () => {
+        window.clearTimeout(timer);
+        reject(
+          new Error(
+            "Couldn't load the payment gateway. Please disable any ad-blocker for this site and try again.",
+          ),
+        );
+      };
       document.body.appendChild(script);
     });
   };
@@ -239,28 +245,42 @@ function CheckoutPage() {
 
     setIsProcessing(true);
     try {
+      // Shared payload — online and COD orders carry identical data.
+      const orderPayload = {
+        phone,
+        customer_name: customerName,
+        flat_no: flatNo,
+        alt_phone: altPhone || null,
+        packing_note: packingNote || null,
+        community_id: communityId,
+        block_id: blockId,
+        community_name: community.name,
+        block_name: block.name,
+        total,
+      };
+      const itemPayload = items.map((i) => ({
+        product_id: i.product_id,
+        product_name: i.name,
+        unit: i.unit,
+        price: i.price,
+        quantity: i.quantity,
+      }));
+
+      // Cash on Delivery — order created immediately, no payment gateway.
+      if (paymentMethod === "cod") {
+        const codResult = await placeCodOrder({
+          data: { order: orderPayload, items: itemPayload },
+        });
+        setDoneMethod("cod");
+        finalizeOrderSuccess(codResult.orderNumber);
+        return;
+      }
+
       const rzpOrder = await createRazorpayOrder({
         data: {
           amount: total,
-          order: {
-            phone,
-            customer_name: customerName,
-            flat_no: flatNo,
-            alt_phone: altPhone || null,
-            packing_note: packingNote || null,
-            community_id: communityId,
-            block_id: blockId,
-            community_name: community.name,
-            block_name: block.name,
-            total,
-          },
-          items: items.map((i) => ({
-            product_id: i.product_id,
-            product_name: i.name,
-            unit: i.unit,
-            price: i.price,
-            quantity: i.quantity,
-          })),
+          order: orderPayload,
+          items: itemPayload,
         },
       });
 
@@ -271,6 +291,28 @@ function CheckoutPage() {
         razorpay_payment_id: string;
         razorpay_signature: string;
       }>((resolve, reject) => {
+        let settled = false;
+        let probeId = 0;
+        let openChecks = 0;
+        const settle = {
+          ok: (v: {
+            razorpay_order_id: string;
+            razorpay_payment_id: string;
+            razorpay_signature: string;
+          }) => {
+            if (settled) return;
+            settled = true;
+            if (probeId) window.clearInterval(probeId);
+            resolve(v);
+          },
+          fail: (err: Error) => {
+            if (settled) return;
+            settled = true;
+            if (probeId) window.clearInterval(probeId);
+            reject(err);
+          },
+        };
+
         const options = {
           key: rzpOrder.keyId,
           amount: rzpOrder.amount,
@@ -283,9 +325,9 @@ function CheckoutPage() {
             razorpay_order_id: string;
             razorpay_payment_id: string;
             razorpay_signature: string;
-          }) => resolve(response),
+          }) => settle.ok(response),
           modal: {
-            ondismiss: () => reject(new Error("Payment cancelled by user")),
+            ondismiss: () => settle.fail(new Error("Payment cancelled by user")),
           },
           prefill: {
             name: customerName,
@@ -303,32 +345,37 @@ function CheckoutPage() {
         ).Razorpay(options);
         rzp.on("payment.failed", (resp: unknown) => {
           const r = resp as { error?: { description?: string } };
-          reject(new Error(r?.error?.description || "Payment failed"));
+          settle.fail(new Error(r?.error?.description || "Payment failed"));
         });
         rzp.open();
+
+        // Ad/pop-up blockers can silently stop the payment window from ever
+        // opening — and Razorpay then fires no event at all, which used to
+        // leave the button stuck on "Processing Payment...". Watch for the
+        // modal appearing and bail out with a clear message if it doesn't.
+        probeId = window.setInterval(() => {
+          const modalOpen = document.querySelector(
+            '.razorpay-container, iframe[src*="razorpay"]',
+          );
+          if (modalOpen) {
+            window.clearInterval(probeId);
+            probeId = 0;
+            return;
+          }
+          if (++openChecks >= 20) {
+            settle.fail(
+              new Error(
+                "The payment window didn't open. Please disable your ad-blocker or pop-up blocker for this site, then try again.",
+              ),
+            );
+          }
+        }, 300);
       });
 
       const result = await placePaidOrder({
         data: {
-          order: {
-            phone,
-            customer_name: customerName,
-            flat_no: flatNo,
-            alt_phone: altPhone || null,
-            packing_note: packingNote || null,
-            community_id: communityId,
-            block_id: blockId,
-            community_name: community.name,
-            block_name: block.name,
-            total: total,
-          },
-          items: items.map((i) => ({
-            product_id: i.product_id,
-            product_name: i.name,
-            unit: i.unit,
-            price: i.price,
-            quantity: i.quantity,
-          })),
+          order: orderPayload,
+          items: itemPayload,
           payment: {
             razorpay_order_id: paymentResponse.razorpay_order_id,
             razorpay_payment_id: paymentResponse.razorpay_payment_id,
@@ -337,6 +384,7 @@ function CheckoutPage() {
         },
       });
 
+      setDoneMethod("online");
       finalizeOrderSuccess(result.orderNumber);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Payment failed");
@@ -379,200 +427,147 @@ function CheckoutPage() {
     return (
       <div className="min-h-screen bg-background">
         <AppHeader title="Checkout" />
-        <main className="mx-auto max-w-lg px-4 py-12 text-center sm:py-16">
-          <div>
-            <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-green-100 sm:mb-8 sm:h-24 sm:w-24">
-              <CheckCircle className="h-10 w-10 text-green-600 sm:h-12 sm:w-12" />
+        <main className="mx-auto max-w-xl px-4 py-9 sm:py-14">
+          {/* Hero */}
+          <div className="animate-scale-in text-center">
+            <div className="relative mx-auto mb-6 h-24 w-24 sm:h-28 sm:w-28">
+              <span className="absolute inset-0 animate-ping rounded-full bg-green-500/20" />
+              <span className="relative flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-green-500 to-green-700 shadow-[0_12px_32px_rgba(21,128,61,0.35)]">
+                <CheckCircle className="h-12 w-12 text-white sm:h-14 sm:w-14" strokeWidth={2.5} />
+              </span>
             </div>
-            <h1 className="text-3xl font-bold sm:text-4xl">Thank You!</h1>
-            <p className="mt-3 text-lg font-semibold text-green-700 sm:text-xl">
+            <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl">Thank You!</h1>
+            <p className="mt-2 text-base text-muted-foreground sm:text-lg">
               Your order has been placed successfully
             </p>
-            <p className="mt-3 text-lg text-muted-foreground sm:text-xl">
-              Order ID: <span className="font-mono font-bold text-primary">{done}</span>
-            </p>
-            <p className="mt-2 text-base text-muted-foreground sm:mt-3 sm:text-lg">
-              We'll deliver to your community & block soon.
-            </p>
-            <p className="mt-4 text-sm text-muted-foreground sm:text-base">
-              Need help? Call us at <span className="font-semibold text-primary">9030 90 1233</span>
-            </p>
           </div>
-          {/* WhatsApp confirmation */}
-          <div className="mt-6 rounded-2xl border bg-card p-4 text-left sm:p-5">
-            <div className="flex items-center gap-2 font-semibold">
-              <MessageCircle className="h-5 w-5 text-green-600" />
-              WhatsApp confirmation
-            </div>
-            {waStatus === "sending" && (
-              <p className="mt-2 text-sm text-muted-foreground">
-                Sending thank-you + bill to your WhatsAppGÇª
-              </p>
-            )}
-            {waStatus === "sent" && (
-              <p className="mt-2 text-sm text-green-700">
-                Gï¿½ï¿½ Thank-you message with your order details has been sent to your WhatsApp number (
-                {doneOrder?.phone}).
-              </p>
-            )}
-            {(waStatus === "manual" || waStatus === "failed") && (
-              <>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {waStatus === "failed"
-                    ? "Auto-send failed Gï¿½ï¿½ tap below to get your bill on WhatsApp:"
-                    : "Tap below to get your thank-you bill on WhatsApp:"}
+
+          {/* Order card */}
+          <div className="animate-slide-up stagger-1 mt-7 rounded-3xl border bg-card p-5 shadow-sm sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Order ID
                 </p>
-                {waLink && (
-                  <a
-                    href={waLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-3 flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-6 py-3.5 text-base font-semibold text-white transition hover:brightness-95 active:scale-[0.98]"
-                  >
-                    <MessageCircle className="h-5 w-5" /> Get bill on WhatsApp
-                  </a>
-                )}
-              </>
-            )}
-            {waStatus === "sent" && waLink && (
-              <a
-                href={waLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-3 block text-center text-sm text-muted-foreground underline hover:text-foreground"
+                <p className="font-mono text-2xl font-extrabold text-primary sm:text-3xl">{done}</p>
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-3 py-1 text-sm font-bold ${
+                  doneMethod === "cod"
+                    ? "bg-amber-100 text-amber-700"
+                    : "bg-green-100 text-green-700"
+                }`}
               >
-                Open WhatsApp chat
-              </a>
+                {doneMethod === "cod" ? "Cash on Delivery" : "Paid Online"}
+              </span>
+            </div>
+
+            <div className="mt-4 rounded-2xl border border-dashed bg-primary/5 p-4 text-center">
+              <p className="text-sm text-muted-foreground">
+                {doneMethod === "cod" ? "Amount to pay on delivery" : "Amount paid"}
+              </p>
+              <p className="mt-0.5 text-3xl font-extrabold text-primary">
+                INR {Math.round(Number(doneOrder?.total ?? 0))}
+              </p>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="rounded-2xl bg-muted/60 p-3.5">
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <MapPin className="h-3.5 w-3.5" /> Delivering to
+                </p>
+                <p className="mt-1 text-sm font-semibold">
+                  {doneOrder?.community_name} / {doneOrder?.block_name}
+                </p>
+                <p className="text-sm text-muted-foreground">Flat {doneOrder?.flat_no || "-"}</p>
+              </div>
+              <div className="rounded-2xl bg-muted/60 p-3.5">
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <Phone className="h-3.5 w-3.5" /> Contact
+                </p>
+                <p className="mt-1 text-sm font-semibold">{doneOrder?.phone}</p>
+                {doneOrder?.alt_phone && (
+                  <p className="text-sm text-muted-foreground">Alt: {doneOrder.alt_phone}</p>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-4 rounded-2xl border p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <Package className="h-3.5 w-3.5" /> Your items
+                </p>
+                <span className="text-xs text-muted-foreground">
+                  {doneItems.length} product{doneItems.length !== 1 ? "s" : ""}
+                </span>
+              </div>
+              <ul className="mt-2 divide-y">
+                {doneItems.map((it, idx) => (
+                  <li key={idx} className="flex items-center justify-between gap-3 py-1.5 text-sm">
+                    <span className="min-w-0 truncate text-muted-foreground">
+                      {it.product_name}{" "}
+                      <span className="font-medium text-foreground">
+                        × {it.quantity} {it.unit}
+                      </span>
+                    </span>
+                    <span className="shrink-0 font-medium">
+                      INR {Math.round(Number(it.price) * Number(it.quantity))}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {doneOrder?.packing_note && (
+              <div className="mt-3 rounded-2xl bg-yellow-50 p-3.5 text-sm">
+                <span className="font-semibold">Note:</span> {doneOrder.packing_note}
+              </div>
             )}
           </div>
-          <div className="mt-8 flex flex-col gap-3 sm:mt-10 sm:gap-4">
-            {doneOrder && (
-              <>
-                {isPrinterConnected() && (
-                  <button
-                    onClick={btPrint}
-                    className="flex items-center justify-center gap-3 rounded-xl bg-green-700 px-6 py-3.5 text-base font-semibold text-white transition hover:bg-green-800 active:scale-[0.98] sm:px-8 sm:py-4 sm:text-lg"
-                  >
-                    <Bluetooth className="h-5 w-5 sm:h-6 sm:w-6" /> Print via Bluetooth
-                  </button>
-                )}
-                <p className="text-sm text-muted-foreground sm:text-base">
-                  Please take a screenshot of this page for your records.
-                </p>
-              </>
-            )}
+          {/* COD callout */}
+          {doneMethod === "cod" && doneOrder && (
+            <div className="animate-slide-up stagger-2 mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-center text-sm font-semibold text-amber-800 sm:text-base">
+              Cash on Delivery — please pay INR {Math.round(Number(doneOrder.total))} when your
+              order is delivered.
+            </div>
+          )}
+
+          <p className="animate-fade-in stagger-2 mt-5 text-center text-sm text-muted-foreground sm:text-base">
+            We'll deliver to your community & block soon. Need help? Call{" "}
+            <a
+              href="tel:9030901233"
+              className="font-semibold text-primary underline-offset-2 hover:underline"
+            >
+              9030 90 1233
+            </a>
+            .
+          </p>
+          <div className="mt-7 flex flex-col gap-3 sm:gap-4">
             <button
               onClick={() => navigate({ to: "/shop" })}
-              className="rounded-xl bg-primary px-6 py-3.5 text-base font-semibold text-primary-foreground transition hover:opacity-90 active:scale-[0.98] sm:px-8 sm:py-4 sm:text-lg"
+              className="rounded-xl bg-primary px-6 py-3.5 text-base font-semibold text-primary-foreground shadow-sm transition hover:opacity-90 active:scale-[0.98] sm:py-4 sm:text-lg"
             >
               Shop Again
             </button>
             <button
               onClick={() => navigate({ to: "/" })}
-              className="rounded-xl border bg-card px-6 py-3.5 text-base font-semibold transition hover:bg-muted active:scale-[0.98] sm:px-8 sm:py-4 sm:text-lg"
+              className="rounded-xl border bg-card px-6 py-3.5 text-base font-semibold transition hover:bg-muted active:scale-[0.98] sm:py-4 sm:text-lg"
             >
               Go to Home
             </button>
+            {doneOrder && isPrinterConnected() && (
+              <button
+                onClick={btPrint}
+                className="flex items-center justify-center gap-2 rounded-xl border border-green-700 bg-green-50 px-6 py-3.5 text-base font-semibold text-green-700 transition hover:bg-green-100 active:scale-[0.98] sm:py-4 sm:text-lg"
+              >
+                <Bluetooth className="h-5 w-5" /> Print Receipt
+              </button>
+            )}
+            <p className="text-center text-xs text-muted-foreground">
+              Please take a screenshot of this page for your records.
+            </p>
           </div>
         </main>
-        {doneOrder && (
-          <div className="thermal-only">
-            <div className="thermal-page">
-              <div className="thermal-receipt">
-                <div style={{ textAlign: "center" }}>
-                  <img src="/MM.jpeg" alt="Logo" style={{ height: 48, margin: "0 auto" }} />
-                </div>
-                <h1 style={{ textAlign: "center", fontSize: 16, letterSpacing: 1 }}>
-                  MANAPALLE PRODUCTS
-                </h1>
-                <div style={{ textAlign: "center", fontSize: 10, marginBottom: "2mm" }}>
-                  {new Date(doneOrder.created_at).toLocaleString()}
-                </div>
-                <div style={{ textAlign: "center", fontSize: 10, marginBottom: "2mm" }}>
-                  Call: 9030 90 1233
-                </div>
-                <div className="divider-solid" />
-                <div
-                  className="row"
-                  style={{ borderBottom: "1px solid #000", paddingBottom: "1mm" }}
-                >
-                  <b style={{ fontSize: 13 }}>{doneOrder.customer_name}</b>
-                  <b style={{ fontSize: 12 }}>{doneOrder.order_number}</b>
-                </div>
-                <div style={{ fontSize: 11 }}>
-                  Flat: {doneOrder.flat_no || "-"} | {doneOrder.phone}
-                </div>
-                {doneOrder.alt_phone && (
-                  <div style={{ fontSize: 11 }}>Alt: {doneOrder.alt_phone}</div>
-                )}
-                <div style={{ fontSize: 11 }}>
-                  {doneOrder.community_name} / {doneOrder.block_name}
-                </div>
-                {doneOrder.packing_note && (
-                  <div style={{ fontSize: 11, fontWeight: 800, marginTop: "1mm" }}>
-                    Note: {doneOrder.packing_note}
-                  </div>
-                )}
-                <div className="divider" />
-                <table style={{ marginTop: "1mm" }}>
-                  <tbody>
-                    {doneItems.map((it, idx) => {
-                      const lineAmt = Math.round(Number(it.price) * Number(it.quantity));
-                      return (
-                        <tr key={idx}>
-                          <td style={{ fontSize: 11 }}>{it.product_name}</td>
-                          <td style={{ textAlign: "center", fontSize: 11 }}>
-                            {it.unit} x{it.quantity}
-                          </td>
-                          <td style={{ textAlign: "right", fontSize: 11 }}>INR {lineAmt}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                <div className="divider" />
-                {(() => {
-                  const rs = doneItems.reduce(
-                    (s, i) => s + Number(i.price) * Number(i.quantity),
-                    0,
-                  );
-                  const rb = calculatePriceBreakdown(rs);
-                  return (
-                    <>
-                      <div className="row" style={{ fontSize: 11 }}>
-                        <span>Subtotal</span>
-                        <span>INR {Math.round(rb.subtotal)}</span>
-                      </div>
-                      <div className="row" style={{ fontSize: 11 }}>
-                        <span>Platform fee (2%)</span>
-                        <span>INR {Math.round(rb.platformFee)}</span>
-                      </div>
-                      <div className="row" style={{ fontSize: 11 }}>
-                        <span>GST (5%)</span>
-                        <span>INR {Math.round(rb.gst)}</span>
-                      </div>
-                    </>
-                  );
-                })()}
-                <div className="row" style={{ fontWeight: 800, fontSize: 13 }}>
-                  <span>TOTAL</span>
-                  <span>INR {Math.round(Number(doneOrder.total))}</span>
-                </div>
-                <div
-                  style={{
-                    textAlign: "center",
-                    marginTop: "3mm",
-                    fontSize: 10,
-                    borderTop: "1px dashed #000",
-                    paddingTop: "1mm",
-                  }}
-                >
-                  Thank you! Visit again
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     );
   }
@@ -742,6 +737,46 @@ function CheckoutPage() {
                   <span className="text-primary">INR {Math.round(total)}</span>
                 </div>
               </div>
+
+              {/* Payment method */}
+              <div className="mt-4 border-t pt-4 sm:mt-5 sm:pt-5">
+                <p className="mb-2.5 text-sm font-semibold sm:text-base">Payment Method</p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod("online")}
+                    aria-pressed={paymentMethod === "online"}
+                    disabled={isProcessing}
+                    className={`flex flex-col items-center gap-1.5 rounded-xl border-2 px-3 py-3.5 text-sm font-semibold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 sm:text-base ${
+                      paymentMethod === "online"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border bg-background text-muted-foreground hover:bg-muted"
+                    }`}
+                  >
+                    <CreditCard className="h-5 w-5" />
+                    Pay Online
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod("cod")}
+                    aria-pressed={paymentMethod === "cod"}
+                    disabled={isProcessing}
+                    className={`flex flex-col items-center gap-1.5 rounded-xl border-2 px-3 py-3.5 text-sm font-semibold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 sm:text-base ${
+                      paymentMethod === "cod"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border bg-background text-muted-foreground hover:bg-muted"
+                    }`}
+                  >
+                    <Banknote className="h-5 w-5" />
+                    Cash on Delivery
+                  </button>
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground sm:text-sm">
+                  {paymentMethod === "cod"
+                    ? "Pay cash when your order is delivered."
+                    : "Pay securely with UPI, card or netbanking."}
+                </p>
+              </div>
               {error && (
                 <div className="mt-3 rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive sm:mt-4 sm:px-5 sm:py-4 sm:text-base">
                   {error}
@@ -752,11 +787,18 @@ function CheckoutPage() {
                 disabled={isProcessing || !ordersOpen}
                 className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3.5 text-base font-semibold text-primary-foreground transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50 sm:mt-6 sm:py-4 sm:text-lg"
               >
+                {isProcessing && (
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent sm:h-5 sm:w-5" />
+                )}
                 {isProcessing
-                  ? "Processing Payment..."
+                  ? paymentMethod === "cod"
+                    ? "Placing Order..."
+                    : "Processing Payment..."
                   : !ordersOpen
                     ? "Orders Closed"
-                    : "Pay Online"}
+                    : paymentMethod === "cod"
+                      ? "Place Order (COD)"
+                      : "Pay Online"}
               </button>
             </div>
           </div>

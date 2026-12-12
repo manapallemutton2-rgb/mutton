@@ -22,6 +22,8 @@ import {
   Calendar,
   Search,
   Loader2,
+  CreditCard,
+  Banknote,
 } from "lucide-react";
 import {
   BarChart,
@@ -41,7 +43,7 @@ import {
 import { AppHeader } from "@/components/AppHeader";
 import { ConfirmProvider, useConfirm } from "@/components/ConfirmProvider";
 import { supabase } from "@/integrations/supabase/client";
-import { getPhone, getRole } from "@/lib/session";
+import { getPhone, getRole, getAdminToken } from "@/lib/session";
 import {
   isPrinterConnected,
   printReceipt as btPrintReceipt,
@@ -123,6 +125,7 @@ type Order = {
   total: number;
   status: string;
   payment_status: string;
+  payment_method: string | null;
   created_at: string;
 };
 type OrderItem = {
@@ -159,8 +162,12 @@ function AdminPage() {
   useEffect(() => {
     const p = getPhone();
     const role = getRole();
+    const token = getAdminToken();
     if (!p || role !== "admin") {
       navigate({ to: "/login" });
+    } else if (!token) {
+      // Signed admin token missing or cleared (e.g. pre-auth session) -> re-login.
+      navigate({ to: "/admin-login" });
     } else {
       setAuthed(true);
     }
@@ -885,6 +892,27 @@ function formatDDMMYYYY(yyyymmdd: string): string {
   return `${d}/${m}/${y}`;
 }
 
+/** Local YYYY-MM-DD key for a date (matches todayDateString's format). */
+function toDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/** True when an order was placed on the given YYYY-MM-DD (local time). */
+function isOrderOnDate(createdAt: string, yyyymmdd: string): boolean {
+  if (!yyyymmdd) return false;
+  return toDateKey(new Date(createdAt)) === yyyymmdd;
+}
+
+/** Splits orders of a day into Pay Online vs Cash on Delivery. */
+function splitByPayment(orders: Order[]): { online: Order[]; cod: Order[] } {
+  const cod = orders.filter((o) => o.payment_method === "cod");
+  const online = orders.filter((o) => o.payment_method !== "cod");
+  return { online, cod };
+}
+
 function DateCalendarPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -922,6 +950,117 @@ function DateCalendarPicker({ value, onChange }: { value: string; onChange: (v: 
         aria-label="Select date"
         className="absolute inset-0 z-10 h-full w-full cursor-pointer appearance-none bg-transparent text-transparent caret-transparent outline-none [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
       />
+    </div>
+  );
+}
+
+/**
+ * Month-grid calendar used inside the community popup. Shows how many orders
+ * fell on each date (badge); dates with no orders are greyed out.
+ */
+function OrderCalendarPicker({
+  orders,
+  value,
+  onChange,
+}: {
+  orders: Order[];
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const seed = value ? new Date(`${value}T00:00:00`) : new Date();
+  const [month, setMonth] = useState(() => new Date(seed.getFullYear(), seed.getMonth(), 1));
+
+  const counts = new Map<string, number>();
+  for (const o of orders) {
+    const key = toDateKey(new Date(o.created_at));
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  const year = month.getFullYear();
+  const mIdx = month.getMonth();
+  const leadingBlanks = new Date(year, mIdx, 1).getDay(); // 0 = Sunday
+  const daysInMonth = new Date(year, mIdx + 1, 0).getDate();
+  const monthKey = `${year}-${String(mIdx + 1).padStart(2, "0")}`;
+  const todayKey = todayDateString();
+
+  const cells: (number | null)[] = [
+    ...Array.from({ length: leadingBlanks }, () => null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ];
+
+  return (
+    <div className="rounded-2xl border bg-background p-3 sm:p-4">
+      <div className="mb-2 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setMonth(new Date(year, mIdx - 1, 1))}
+          aria-label="Previous month"
+          className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        >
+          <ChevronLeft className="h-5 w-5" />
+        </button>
+        <div className="flex items-center gap-2 text-sm font-bold sm:text-base">
+          <Calendar className="h-4 w-4 text-primary" />
+          {month.toLocaleString("en-IN", { month: "long", year: "numeric" })}
+        </div>
+        <button
+          type="button"
+          onClick={() => setMonth(new Date(year, mIdx + 1, 1))}
+          aria-label="Next month"
+          className="rounded-lg p-1.5 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        >
+          <ChevronRight className="h-5 w-5" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-7 gap-1 pb-1 text-center text-[11px] font-semibold text-muted-foreground sm:text-xs">
+        {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
+          <div key={`${d}-${i}`} className="py-0.5">
+            {d}
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-7 gap-1">
+        {cells.map((day, i) => {
+          if (day === null) return <div key={`blank-${i}`} />;
+          const key = `${monthKey}-${String(day).padStart(2, "0")}`;
+          const count = counts.get(key) ?? 0;
+          const isSelected = value === key;
+          const isToday = key === todayKey;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => onChange(key)}
+              aria-pressed={isSelected}
+              title={count > 0 ? `${count} order${count !== 1 ? "s" : ""}` : "No orders"}
+              className={`flex aspect-square flex-col items-center justify-center gap-0.5 rounded-lg border text-sm font-medium transition sm:text-base ${
+                isSelected
+                  ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                  : count > 0
+                    ? "border-primary/40 bg-card text-foreground hover:border-primary hover:shadow-sm"
+                    : "border-transparent text-muted-foreground/45 hover:bg-muted"
+              } ${isToday && !isSelected ? "ring-1 ring-primary/50" : ""}`}
+            >
+              <span className="leading-none">{day}</span>
+              {count > 0 && (
+                <span
+                  className={`rounded-full px-1 text-[9px] font-bold leading-tight sm:text-[10px] ${
+                    isSelected ? "bg-primary-foreground/25 text-primary-foreground" : "bg-green-100 text-green-700"
+                  }`}
+                >
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <p className="mt-2 text-center text-[11px] text-muted-foreground sm:text-xs">
+        Green number = orders that day · greyed = no orders
+      </p>
     </div>
   );
 }
@@ -1431,15 +1570,18 @@ function ItemSalesTab() {
 
 /* ---------------- Orders ---------------- */
 type PrintMode = "a4" | "thermal";
+type PaymentFilter = "online" | "cod";
 type PrintScope =
   | { kind: "community"; communityName: string }
   | { kind: "block"; communityName: string; blockName: string }
   | { kind: "order"; orderNumber: string }
+  | { kind: "community-date"; communityName: string; date: string; payment: PaymentFilter }
   | null;
 
 function OrdersTab() {
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string>("");
+  const [modalDate, setModalDate] = useState<string>("");
   const [printMode, setPrintMode] = useState<PrintMode>("a4");
   const [printScope, setPrintScope] = useState<PrintScope>(null);
   const [page, setPage] = useState(0);
@@ -1817,7 +1959,6 @@ function OrdersTab() {
   const communityOrders = selectedCommunity
     ? allOrders.filter((o) => o.community_name === selectedCommunity.name)
     : [];
-  const blocks = Array.from(new Set(communityOrders.map((o) => o.block_name))).sort();
 
   const dateFilteredOrders = selectedDate
     ? allOrders.filter((o) => {
@@ -1835,11 +1976,31 @@ function OrdersTab() {
     (currentPage + 1) * ORDERS_PER_PAGE,
   );
 
+  // Orders of the picked date inside the community popup (all three derived
+  // from communityOrders only, so nothing from other days/dates leaks in).
+  const dayOrders = modalDate
+    ? communityOrders.filter((o) => isOrderOnDate(o.created_at, modalDate))
+    : [];
+  const { online: dayOnline, cod: dayCod } = splitByPayment(dayOrders);
+  const dayBlocks = Array.from(new Set(dayOrders.map((o) => o.block_name))).sort();
+
   let printOrders: Order[] = [];
   let printTitle = "";
   if (printScope?.kind === "community") {
     printOrders = allOrders.filter((o) => o.community_name === printScope.communityName);
     printTitle = printScope.communityName;
+  } else if (printScope?.kind === "community-date") {
+    printOrders = allOrders.filter(
+      (o) =>
+        o.community_name === printScope.communityName &&
+        isOrderOnDate(o.created_at, printScope.date) &&
+        (printScope.payment === "cod"
+          ? o.payment_method === "cod"
+          : o.payment_method !== "cod"),
+    );
+    printTitle = `${printScope.communityName} · ${formatDDMMYYYY(printScope.date)} · ${
+      printScope.payment === "cod" ? "Cash on Delivery" : "Pay Online"
+    }`;
   } else if (printScope?.kind === "block") {
     printOrders = allOrders.filter(
       (o) => o.community_name === printScope.communityName && o.block_name === printScope.blockName,
@@ -1887,7 +2048,10 @@ function OrdersTab() {
           return (
             <button
               key={c.id}
-              onClick={() => setSelected(c.id)}
+              onClick={() => {
+                setSelected(c.id);
+                setModalDate("");
+              }}
               className={`rounded-xl border bg-card p-3 text-left transition hover:shadow-md sm:p-5 ${
                 selected === c.id ? "ring-2 ring-primary" : ""
               }`}
@@ -1915,9 +2079,18 @@ function OrdersTab() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-3 flex items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold">{selectedCommunity.name}</h2>
+              <div>
+                <h2 className="text-lg font-semibold">{selectedCommunity.name}</h2>
+                <p className="text-xs text-muted-foreground">
+                  {communityOrders.length} order{communityOrders.length !== 1 ? "s" : ""} in total —
+                  pick a date
+                </p>
+              </div>
               <button
-                onClick={() => setSelected("")}
+                onClick={() => {
+                  setSelected("");
+                  setModalDate("");
+                }}
                 aria-label="Close"
                 className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
@@ -1931,87 +2104,133 @@ function OrdersTab() {
                 </svg>
               </button>
             </div>
-            <div className="mb-4 flex flex-col gap-2 sm:flex-row">
-              <button
-                onClick={() =>
-                  doPrint("a4", { kind: "community", communityName: selectedCommunity.name })
-                }
-                className="flex items-center justify-center gap-1 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
-              >
-                <Printer className="h-4 w-4" /> A4
-              </button>
-              <button
-                onClick={() =>
-                  doPrint("thermal", { kind: "community", communityName: selectedCommunity.name })
-                }
-                className="flex items-center justify-center gap-1 rounded-md bg-secondary px-3 py-2 text-sm font-medium"
-              >
-                <Receipt className="h-4 w-4" /> Thermal (80mm)
-              </button>
-              {isPrinterConnected() && (
-                <button
-                  onClick={() => doBtPrintBatch(communityOrders)}
-                  className="flex items-center justify-center gap-1 rounded-md bg-green-700 px-3 py-2 text-sm font-medium text-white"
-                >
-                  <Bluetooth className="h-4 w-4" /> BT Batch
-                </button>
-              )}
-            </div>
 
-            {blocks.length === 0 && (
-              <p className="text-sm text-muted-foreground">No orders in this community yet.</p>
+            {/* Step 1 — pick a date (only this community's orders) */}
+            <OrderCalendarPicker
+              orders={communityOrders}
+              value={modalDate}
+              onChange={setModalDate}
+            />
+
+            {!modalDate && (
+              <p className="mt-3 rounded-xl border border-dashed p-3 text-center text-sm text-muted-foreground">
+                Select a date above to view and print only that day's orders.
+              </p>
             )}
 
-            <div className="grid gap-2 grid-cols-1 sm:grid-cols-2">
-              {blocks.map((blockName) => {
-                const bOrders = communityOrders.filter((o) => o.block_name === blockName);
-                return (
-                  <div
-                    key={blockName}
-                    className="flex items-center justify-between rounded-md border bg-background p-3"
+            {/* Step 2 — that date's orders, with separate Online / COD prints */}
+            {modalDate && (
+              <div className="mt-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold sm:text-base">
+                    Orders on {formatDDMMYYYY(modalDate)} — {dayOrders.length}
+                  </h3>
+                  <button
+                    onClick={() => setModalDate("")}
+                    className="text-xs text-muted-foreground underline hover:text-foreground"
                   >
-                    <div>
-                      <div className="font-semibold">Block {blockName}</div>
-                      <div className="text-xs text-muted-foreground">{bOrders.length} orders</div>
+                    Clear date
+                  </button>
+                </div>
+
+                {dayOrders.length === 0 ? (
+                  <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
+                    No orders in {selectedCommunity.name} on {formatDDMMYYYY(modalDate)}.
+                  </p>
+                ) : (
+                  <>
+                    <div className="mb-4 grid gap-3 sm:grid-cols-2">
+                      <PrintGroup
+                        label="Pay Online"
+                        icon={<CreditCard className="h-4 w-4" />}
+                        count={dayOnline.length}
+                        tone="text-primary"
+                        onPrint={(mode) =>
+                          doPrint(mode, {
+                            kind: "community-date",
+                            communityName: selectedCommunity.name,
+                            date: modalDate,
+                            payment: "online",
+                          })
+                        }
+                        onBt={() => doBtPrintBatch(dayOnline)}
+                      />
+                      <PrintGroup
+                        label="Cash on Delivery"
+                        icon={<Banknote className="h-4 w-4" />}
+                        count={dayCod.length}
+                        tone="text-amber-600"
+                        onPrint={(mode) =>
+                          doPrint(mode, {
+                            kind: "community-date",
+                            communityName: selectedCommunity.name,
+                            date: modalDate,
+                            payment: "cod",
+                          })
+                        }
+                        onBt={() => doBtPrintBatch(dayCod)}
+                      />
                     </div>
-                    <div className="flex gap-1">
-                      <button
-                        onClick={() =>
-                          doPrint("a4", {
-                            kind: "block",
-                            communityName: selectedCommunity.name,
-                            blockName,
-                          })
-                        }
-                        className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground"
-                      >
-                        A4
-                      </button>
-                      <button
-                        onClick={() =>
-                          doPrint("thermal", {
-                            kind: "block",
-                            communityName: selectedCommunity.name,
-                            blockName,
-                          })
-                        }
-                        className="rounded bg-secondary px-2 py-1 text-xs"
-                      >
-                        Thermal
-                      </button>
-                      {isPrinterConnected() && (
-                        <button
-                          onClick={() => doBtPrintBatch(bOrders)}
-                          className="rounded bg-green-700 px-2 py-1 text-xs text-white"
+
+                    <div className="mb-3 grid gap-2 sm:grid-cols-2">
+                      {dayBlocks.map((blockName) => {
+                        const bOrders = dayOrders.filter((o) => o.block_name === blockName);
+                        return (
+                          <div
+                            key={blockName}
+                            className="flex items-center justify-between rounded-md border bg-background px-3 py-2"
+                          >
+                            <div className="text-sm font-semibold">Block {blockName}</div>
+                            <div className="text-xs text-muted-foreground">
+                              {bOrders.length} order{bOrders.length !== 1 ? "s" : ""}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="space-y-2">
+                      {dayOrders.map((o) => (
+                        <div
+                          key={o.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2"
                         >
-                          BT
-                        </button>
-                      )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-sm font-bold text-primary">
+                                {o.order_number}
+                              </span>
+                              {o.payment_method === "cod" && (
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">
+                                  COD
+                                </span>
+                              )}
+                            </div>
+                            <div className="truncate text-xs text-muted-foreground">
+                              {o.customer_name} · Flat {o.flat_no || "-"} · Block {o.block_name}
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span className="text-sm font-bold">
+                              INR {Math.round(Number(o.total))}
+                            </span>
+                            <button
+                              onClick={() =>
+                                doPrint("thermal", { kind: "order", orderNumber: o.order_number })
+                              }
+                              title="Print this receipt"
+                              className="rounded bg-secondary px-2 py-1 text-xs"
+                            >
+                              <Receipt className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -2030,7 +2249,7 @@ function OrdersTab() {
           title={printTitle}
           orders={printOrders}
           items={items}
-          groupByBlock={printScope.kind === "community"}
+          groupByBlock={printScope.kind === "community" || printScope.kind === "community-date"}
         />
       )}
 
@@ -2152,6 +2371,11 @@ function OrdersTab() {
               <div className="flex items-start justify-between">
                 <div>
                   <span className="font-mono font-bold text-primary text-lg">{o.order_number}</span>
+                  {o.payment_method === "cod" && (
+                    <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-700">
+                      COD
+                    </span>
+                  )}
                   <span className="ml-3 text-sm text-muted-foreground">
                     {new Date(o.created_at).toLocaleString()}
                   </span>
@@ -2230,7 +2454,14 @@ function OrdersTab() {
             <tbody>
               {paginatedOrders.map((o) => (
                 <tr key={o.id} className="border-t">
-                  <td className="p-3 font-mono font-bold">{o.order_number}</td>
+                  <td className="p-3 font-mono font-bold">
+                    {o.order_number}
+                    {o.payment_method === "cod" && (
+                      <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-700">
+                        COD
+                      </span>
+                    )}
+                  </td>
                   <td className="p-3">{new Date(o.created_at).toLocaleString()}</td>
                   <td className="p-3 font-medium">{o.customer_name || "-"}</td>
                   <td className="p-3">{o.flat_no || "-"}</td>
@@ -2281,6 +2512,67 @@ function OrdersTab() {
           </table>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** A4 / Thermal / BT print buttons for one payment group (Online vs COD). */
+function PrintGroup({
+  label,
+  icon,
+  count,
+  tone,
+  onPrint,
+  onBt,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  count: number;
+  tone: string;
+  onPrint: (mode: PrintMode) => void;
+  onBt: () => void;
+}) {
+  const empty = count === 0;
+  return (
+    <div className={`rounded-xl border p-3 ${empty ? "opacity-60" : ""}`}>
+      <div className="mb-2 flex items-center gap-2 text-sm font-bold">
+        <span className={tone}>{icon}</span>
+        <span>{label}</span>
+        <span className="ml-auto rounded-full bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground">
+          {count}
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={empty}
+          onClick={() => onPrint("a4")}
+          className="flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Printer className="h-3.5 w-3.5" /> A4
+        </button>
+        <button
+          type="button"
+          disabled={empty}
+          onClick={() => onPrint("thermal")}
+          className="flex items-center gap-1 rounded-md bg-secondary px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Receipt className="h-3.5 w-3.5" /> Thermal
+        </button>
+        {isPrinterConnected() && (
+          <button
+            type="button"
+            disabled={empty}
+            onClick={onBt}
+            className="flex items-center gap-1 rounded-md bg-green-700 px-3 py-1.5 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Bluetooth className="h-3.5 w-3.5" /> BT
+          </button>
+        )}
+      </div>
+      {empty && (
+        <p className="mt-1.5 text-[11px] text-muted-foreground">No orders in this group</p>
+      )}
     </div>
   );
 }
@@ -2349,6 +2641,11 @@ function PrintSheet({
                   {o.packing_note && (
                     <div className="mt-1 px-1.5 py-0.5 text-[10px] font-semibold border border-gray-400 inline-block">
                       Note: {o.packing_note}
+                    </div>
+                  )}
+                  {o.payment_method === "cod" && (
+                    <div className="mt-1 ml-1 inline-block border border-black px-1.5 py-0.5 text-[10px] font-bold">
+                      COD — collect INR {Math.round(Number(o.total))} cash
                     </div>
                   )}
                   <table className="mt-1.5 w-full border-collapse">
@@ -2456,6 +2753,11 @@ function ThermalSheet({
                     <div style={{ fontSize: 11, marginBottom: "1mm" }}>
                       {o.community_name} / Block {o.block_name}
                     </div>
+                    {o.payment_method === "cod" && (
+                      <div style={{ fontSize: 12, fontWeight: 800, marginBottom: "1mm" }}>
+                        COD — Collect INR {Math.round(Number(o.total))} cash
+                      </div>
+                    )}
                     {o.packing_note && (
                       <div
                         style={{

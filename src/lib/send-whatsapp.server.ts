@@ -30,7 +30,7 @@ function normalizeTo91(phone: string): string {
 function buildMessage(order: SendInput): string {
   const lines = order.items.map((i) => {
     const amt = Math.round(Number(i.price) * Number(i.quantity));
-    return `â€¢ ${i.product_name} (${i.unit} x${i.quantity}) - Rs.${amt}`;
+    return `• ${i.product_name} (${i.unit} x${i.quantity}) - Rs.${amt}`;
   });
   return [
     `Hello ${order.customer_name || "Customer"}!`,
@@ -62,14 +62,70 @@ function buildMessage(order: SendInput): string {
  *
  * AiSensy endpoint: POST https://backend.aisensy.com/campaign/t1/api/v2
  * Your template's {{params}} are filled from templateParams below.
- * If env is missing it returns not-configured and the client shows the
- * one-tap "Get bill on WhatsApp" button instead â€” ordering never breaks.
+ * If env is missing it returns not-configured and is simply skipped —
+ * ordering never breaks.
  */
 export const sendOrderWhatsApp = createServerFn({ method: "POST" })
-  .validator((data: unknown) => data as SendInput)
+  .validator((data: unknown) => {
+    const d = data as SendInput;
+    if (!d || typeof d !== "object" || typeof d.order_number !== "string" || !d.order_number.trim()) {
+      throw new Error("Missing order number");
+    }
+    // Bound the payload: this runs on every order confirmation.
+    const items = Array.isArray(d.items) ? d.items.slice(0, 100) : [];
+    return {
+      ...d,
+      phone: String(d.phone || "").slice(0, 20),
+      customer_name: String(d.customer_name || "").slice(0, 120),
+      order_number: d.order_number.trim().slice(0, 40),
+      flat_no: String(d.flat_no || "").slice(0, 60),
+      community_name: String(d.community_name || "").slice(0, 120),
+      block_name: String(d.block_name || "").slice(0, 120),
+      total: Number(d.total) || 0,
+      items,
+    };
+  })
   .handler(async ({ data }) => {
-    const message = buildMessage(data);
-    const destination = normalizeTo91(data.phone);
+    // Anti-abuse: only ever message about a REAL, recent order, and always to
+    // the phone number stored on that order. Without this, anyone could use
+    // this endpoint to blast arbitrary numbers through your AiSensy account.
+    let payload: SendInput = data;
+    try {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { data: order } = await supabaseAdmin
+        .from("orders")
+        .select("id, phone, customer_name, flat_no, community_name, block_name, total, created_at")
+        .eq("order_number", data.order_number)
+        .maybeSingle();
+      if (!order) {
+        return { sent: false, reason: "unverified-order" as const, waLink: "", message: "" };
+      }
+      const ageMs = Date.now() - new Date(order.created_at).getTime();
+      if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > 48 * 60 * 60 * 1000) {
+        return { sent: false, reason: "unverified-order" as const, waLink: "", message: "" };
+      }
+      const { data: dbItems } = await supabaseAdmin
+        .from("order_items")
+        .select("product_name, unit, price, quantity")
+        .eq("order_id", order.id)
+        .limit(100);
+      payload = {
+        ...data,
+        phone: order.phone,
+        customer_name: order.customer_name || data.customer_name,
+        flat_no: order.flat_no,
+        community_name: order.community_name,
+        block_name: order.block_name,
+        total: Number(order.total) || data.total,
+        items: dbItems?.length ? dbItems : data.items,
+      };
+    } catch (e) {
+      console.error("[WhatsApp] order verification failed:", e);
+      return { sent: false, reason: "unverified-order" as const, waLink: "", message: "" };
+    }
+
+    const message = buildMessage(payload);
+    const destination = normalizeTo91(payload.phone);
     const shopNumber = process.env.SHOP_WHATSAPP_NUMBER || "919030901233";
     const waLink = `https://wa.me/${shopNumber}?text=${encodeURIComponent(message)}`;
 
@@ -81,11 +137,11 @@ export const sendOrderWhatsApp = createServerFn({ method: "POST" })
     }
 
     // Short item summary for the template (template params have length limits)
-    const itemsSummary = data.items
+    const itemsSummary = payload.items
       .map((i) => `${i.product_name} ${i.unit} x${i.quantity}`)
       .join(", ")
       .slice(0, 250);
-    const totalStr = `Rs.${Math.round(Number(data.total))}`;
+    const totalStr = `Rs.${Math.round(Number(payload.total))}`;
 
     try {
       const res = await fetch("https://backend.aisensy.com/campaign/t1/api/v2", {
@@ -95,15 +151,15 @@ export const sendOrderWhatsApp = createServerFn({ method: "POST" })
           apiKey,
           campaignName,
           destination,
-          userName: data.customer_name || "Customer",
-          templateParams: [data.customer_name || "Customer", data.order_number, itemsSummary, totalStr],
+          userName: payload.customer_name || "Customer",
+          templateParams: [payload.customer_name || "Customer", payload.order_number, itemsSummary, totalStr],
           source: process.env.AISENSY_SOURCE || "website-order",
           attributes: {
-            order_number: data.order_number,
+            order_number: payload.order_number,
             total: totalStr,
-            flat_no: data.flat_no,
-            community: data.community_name,
-            block: data.block_name,
+            flat_no: payload.flat_no,
+            community: payload.community_name,
+            block: payload.block_name,
           },
         }),
       });

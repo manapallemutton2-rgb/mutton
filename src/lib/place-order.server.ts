@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { requireAdmin } from "@/lib/admin-auth.server";
 
 async function getAdminClient() {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -26,7 +27,9 @@ type OrderInput = {
   total: number;
 };
 
-export const placeOrderWithStockCheck = createServerFn({ method: "POST" })
+// Not called anywhere in the app; guarded so it can never be used to inject
+// orders or drain stock from outside the admin session.
+export const placeOrderWithStockCheck = createServerFn({ method: "POST" }).middleware([requireAdmin])
   .validator((data: unknown) => {
     const d = data as { order: OrderInput; items: OrderItemInput[] };
     if (!d.order || !d.items || d.items.length === 0) {

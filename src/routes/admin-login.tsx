@@ -1,12 +1,12 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { ShieldCheck, Lock, User, Loader2, Eye, EyeOff } from "lucide-react";
-import { setSession, getRole } from "@/lib/session";
+import { setSession, setAdminToken, getRole, getAdminToken } from "@/lib/session";
 import { validateAdminLogin } from "@/lib/admin-auth.server";
 
 export const Route = createFileRoute("/admin-login")({
   beforeLoad: () => {
-    if (getRole() === "admin") {
+    if (getRole() === "admin" && getAdminToken()) {
       throw { to: "/admin" };
     }
   },
@@ -34,8 +34,9 @@ function AdminLoginPage() {
     setLoading(true);
     try {
       const result = await validateAdminLogin({ data: { adminId: adminId.trim(), password } });
-      if (result.valid) {
+      if (result.valid && result.token) {
         setSession("Admin", "admin", "admin");
+        setAdminToken(result.token);
         navigate({ to: "/admin" });
       } else {
         setError(result.error || "Invalid admin credentials");

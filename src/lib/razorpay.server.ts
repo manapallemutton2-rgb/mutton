@@ -755,3 +755,104 @@ export const placePaidOrder = createServerFn({ method: "POST" })
 
     return { success: true, orderNumber };
   });
+
+/**
+ * Cash on Delivery: no payment gateway involved. The order is created
+ * immediately (gets an MM number), marked payment_status "unpaid" /
+ * payment_method "cod", and stock is deducted right away — the shop
+ * collects cash at delivery. Prices are recomputed from the DB exactly
+ * like the online flow, so the client total is never trusted.
+ *
+ * Nothing has been paid when a step fails, so the order is rolled back
+ * instead of leaving a half-placed order behind.
+ */
+export const placeCodOrder = createServerFn({ method: "POST" })
+  .validator((data: unknown) => {
+    const d = data as { order: OrderInput; items: OrderItemInput[] };
+    if (!d || !d.order || !Array.isArray(d.items) || d.items.length === 0) {
+      throw new Error("Invalid order data");
+    }
+    const o = d.order;
+    if (
+      !o ||
+      typeof o.phone !== "string" ||
+      !o.phone.trim() ||
+      typeof o.customer_name !== "string" ||
+      !o.customer_name.trim() ||
+      typeof o.flat_no !== "string" ||
+      typeof o.community_id !== "string" ||
+      typeof o.block_id !== "string"
+    ) {
+      throw new Error("Invalid order data");
+    }
+    return { order: o, items: d.items };
+  })
+  .handler(async ({ data }) => {
+    const { order, items } = data;
+    const admin = await getAdminClient();
+
+    // Enforce the orders-open switch server-side (the UI can be bypassed).
+    const { data: openSetting } = await admin
+      .from("settings")
+      .select("value")
+      .eq("key", "orders_open")
+      .maybeSingle();
+    if (openSetting?.value === "false") {
+      throw new Error("Orders are currently closed");
+    }
+
+    // Validate items and compute the total from DB prices.
+    const { subtotal, normalized } = await validateItemsAndPrice(admin, items);
+    const serverTotal = calculatePriceBreakdown(subtotal).total;
+
+    const { data: createdOrder, error: oErr } = await admin
+      .from("orders")
+      .insert({
+        phone: order.phone,
+        customer_name: order.customer_name,
+        flat_no: order.flat_no,
+        alt_phone: order.alt_phone,
+        packing_note: order.packing_note,
+        community_id: order.community_id,
+        block_id: order.block_id,
+        community_name: order.community_name,
+        block_name: order.block_name,
+        total: serverTotal,
+        status: "pending",
+        payment_status: "unpaid",
+        payment_method: "cod",
+      })
+      .select()
+      .single();
+    if (oErr || !createdOrder) {
+      throw new Error(oErr?.message || "Failed to create order");
+    }
+
+    const { error: iErr } = await admin.from("order_items").insert(
+      normalized.map((i) => ({
+        order_id: createdOrder.id,
+        product_id: i.product_id,
+        product_name: i.product_name,
+        unit: i.unit,
+        price: i.price,
+        quantity: i.quantity,
+      })),
+    );
+    if (iErr) {
+      // Nothing paid, nothing deducted — safe to roll back.
+      await admin.from("orders").delete().eq("id", createdOrder.id);
+      throw new Error(iErr.message);
+    }
+
+    try {
+      await deductOrderStock(admin, createdOrder.id);
+    } catch (stockErr) {
+      // No money has been taken — undo the order so the customer can fix
+      // the cart and retry instead of seeing a stuck "failed" order.
+      await admin.from("order_items").delete().eq("order_id", createdOrder.id);
+      await admin.from("orders").delete().eq("id", createdOrder.id);
+      throw stockErr instanceof Error ? stockErr : new Error("Failed to reserve stock");
+    }
+
+    return { success: true, orderNumber: createdOrder.order_number as string };
+  });

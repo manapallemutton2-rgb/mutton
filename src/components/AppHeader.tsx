@@ -17,6 +17,7 @@ type Order = {
   block_name: string;
   total: number;
   status: string;
+  payment_method: string | null;
   created_at: string;
 };
 
@@ -338,6 +339,11 @@ export function AppHeader({ title }: { title?: string }) {
                           <span className="rounded-full bg-accent px-3 py-0.5 text-sm text-muted-foreground">
                             {order.status}
                           </span>
+                          {order.payment_method === "cod" && (
+                            <span className="rounded-full bg-amber-100 px-3 py-0.5 text-sm font-semibold text-amber-700">
+                              Pay on delivery
+                            </span>
+                          )}
                         </div>
                         <div className="mt-1.5 text-sm text-muted-foreground">
                           {new Date(order.created_at).toLocaleDateString("en-IN", {

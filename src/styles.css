@@ -183,7 +183,11 @@ body:has(.admin-shell) footer {
   display: none !important;
 }
 
-/* Thermal 80mm printing */
+/* Thermal 80mm printing — receipts are print-only and must never be
+   visible on screen (they used to bleed through on the order-success page). */
+.thermal-only {
+  display: none;
+}
 @media print {
   .thermal-only {
     display: none;
