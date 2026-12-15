@@ -154,7 +154,12 @@ def main() -> int:
     with TestClient(app, raise_server_exceptions=False) as client:
         # ------------------------------------------------------------ logins
         res = client.post(
-            "/api/auth/login", json={"name": "Smoke Buyer", "phone": "9812345670"}
+            "/api/auth/login",
+            json={
+                "name": "Smoke Buyer",
+                "phone": "9812345670",
+                "community_name": "Smoke Valley",
+            },
         )
         check("buyer login issues token", res.status_code == 200, res.text[:120])
         res = client.post(
@@ -162,9 +167,18 @@ def main() -> int:
         )
         check("non-buyer login issues token", res.status_code == 200, res.text[:120])
         recorded = asyncio.run(
-            _scalar("SELECT name FROM customer_logins WHERE phone = '9812345670'")
+            _q(
+                "SELECT name, community_name FROM customer_logins "
+                "WHERE phone = '9812345670'"
+            )
         )
-        check("login recorded in customer_logins", recorded == "Smoke Buyer", str(recorded))
+        check(
+            "login recorded in customer_logins (with community)",
+            bool(recorded)
+            and recorded[0]["name"] == "Smoke Buyer"
+            and recorded[0]["community_name"] == "Smoke Valley",
+            str(recorded[0]) if recorded else "no row",
+        )
 
         # ---------------------------------------------------------- COD order
         res = client.post(

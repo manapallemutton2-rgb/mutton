@@ -133,6 +133,7 @@ CREATE TABLE IF NOT EXISTS site_visitors (
 CREATE TABLE IF NOT EXISTS customer_logins (
   phone TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  community_name TEXT,
   first_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_seen TIMESTAMPTZ NOT NULL DEFAULT now()
 );

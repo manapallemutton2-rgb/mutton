@@ -15,7 +15,7 @@ import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
 import { CartItem, cartTotal, clearCart, getCart } from "@/lib/cart";
 import { calculatePriceBreakdown } from "@/lib/pricing";
-import { getPhone, getName } from "@/lib/session";
+import { getPhone, getName, getCommunity } from "@/lib/session";
 import {
   createRazorpayOrder,
   placePaidOrder,
@@ -108,6 +108,19 @@ export default function CheckoutPage() {
     },
     staleTime: 300_000,
   });
+
+  // Pre-fill the community picked at login (name match against the live
+  // list; typed "Others" names simply don't match). Runs only while
+  // nothing is selected, so a manual change is never overridden.
+  useEffect(() => {
+    if (communityId || communities.length === 0) return;
+    const saved = getCommunity();
+    if (!saved) return;
+    const match = communities.find(
+      (c) => c.name.trim().toLowerCase() === saved.trim().toLowerCase(),
+    );
+    if (match) setCommunityId(match.id);
+  }, [communities, communityId]);
 
   const finalizeOrderSuccess = (orderNumber: string) => {
     const phone = getPhone();

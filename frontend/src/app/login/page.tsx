@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@/lib/router";
-import { User, Phone, ArrowRight, Loader2 } from "lucide-react";
+import { User, Phone, MapPin, ArrowRight, Loader2 } from "lucide-react";
 import { setSession, getRole } from "@/lib/session";
-import { customerLogin } from "@/lib/api";
+import { customerLogin, getCommunities } from "@/lib/api";
 import { PosterSection } from "@/components/PosterSection";
 import { PosterPopup } from "@/components/PosterPopup";
 import { usePageTitle } from "@/lib/use-page-title";
@@ -14,8 +15,16 @@ export default function LoginPage() {
   usePageTitle("Login - Manapalle Products");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [communitySel, setCommunitySel] = useState("");
+  const [otherCommunity, setOtherCommunity] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  const { data: communities = [] } = useQuery({
+    queryKey: ["communities"],
+    queryFn: () => getCommunities(),
+    staleTime: 300_000,
+  });
 
   // Legacy `beforeLoad` guard: already-signed-in users skip the login screen.
   useEffect(() => {
@@ -35,13 +44,27 @@ export default function LoginPage() {
       setError("Enter a valid 10-digit mobile number");
       return;
     }
+    if (!communitySel) {
+      setError("Please select your community");
+      return;
+    }
+    if (communitySel === "others" && !otherCommunity.trim()) {
+      setError("Please type your community name");
+      return;
+    }
+    const communityName =
+      communitySel === "others"
+        ? otherCommunity.trim()
+        : (communities.find((c) => c.id === communitySel)?.name ?? null);
 
     setLoading(true);
     try {
       // The backend signs a token bound to this phone number; it is what
       // unlocks the order-history endpoint.
-      const session = await customerLogin({ data: { name: name.trim(), phone } });
-      setSession(session.name, session.phone, "user", session.token);
+      const session = await customerLogin({
+        data: { name: name.trim(), phone, community_name: communityName },
+      });
+      setSession(session.name, session.phone, "user", session.token, session.community_name);
       window.location.href = "/shop";
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not log in. Please try again.");
@@ -138,6 +161,37 @@ export default function LoginPage() {
                   className="w-full bg-transparent px-3 py-4 text-base outline-none"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="mb-2 block text-base font-medium">Your Community</label>
+              <div className="flex items-center overflow-hidden rounded-xl border bg-background transition focus-within:ring-2 focus-within:ring-primary">
+                <span className="pl-5">
+                  <MapPin className="h-5 w-5 text-muted-foreground" />
+                </span>
+                <select
+                  value={communitySel}
+                  onChange={(e) => setCommunitySel(e.target.value)}
+                  className="w-full bg-transparent px-3 py-4 text-base outline-none"
+                >
+                  <option value="">Select your community</option>
+                  {communities.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                  <option value="others">Others</option>
+                </select>
+              </div>
+              {communitySel === "others" && (
+                <input
+                  type="text"
+                  value={otherCommunity}
+                  onChange={(e) => setOtherCommunity(e.target.value)}
+                  placeholder="Type your community name"
+                  className="mt-2 w-full rounded-xl border bg-background px-4 py-4 text-base outline-none focus:ring-2 focus:ring-primary"
+                />
+              )}
             </div>
 
             {error && (

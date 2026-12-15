@@ -921,7 +921,7 @@ async def admin_customers(limit: int = 500) -> dict:
     )
     rows = await db.fetch(
         """
-        SELECT c.phone, c.name, c.first_seen, c.last_seen,
+        SELECT c.phone, c.name, c.community_name, c.first_seen, c.last_seen,
                (SELECT COUNT(*) FROM orders o
                  WHERE RIGHT(REGEXP_REPLACE(o.phone, '[^0-9]', '', 'g'), 10)
                      = RIGHT(REGEXP_REPLACE(c.phone, '[^0-9]', '', 'g'), 10)

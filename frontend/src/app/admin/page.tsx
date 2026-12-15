@@ -1136,7 +1136,11 @@ function CustomersTab() {
   const rows = (data?.rows ?? []).filter((r) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
-    return r.name.toLowerCase().includes(q) || r.phone.includes(q);
+    return (
+      r.name.toLowerCase().includes(q) ||
+      r.phone.includes(q) ||
+      (r.community_name || "").toLowerCase().includes(q)
+    );
   });
 
   // One-click PDF of the currently visible list (respects the search box).
@@ -1145,15 +1149,16 @@ function CustomersTab() {
     if (rows.length === 0) return;
     const { jsPDF } = await import("jspdf");
     const doc = new jsPDF({ unit: "mm", format: "a4" });
-    const X0 = 14;
+    const X0 = 10;
     const cols = [
-      { label: "#", x: X0, w: 8 },
-      { label: "Name", x: X0 + 8, w: 56 },
-      { label: "Mobile", x: X0 + 64, w: 28 },
-      { label: "Status", x: X0 + 92, w: 26 },
-      { label: "Orders", x: X0 + 118, w: 13 },
-      { label: "First login", x: X0 + 131, w: 25 },
-      { label: "Last login", x: X0 + 156, w: 25 },
+      { label: "#", x: X0, w: 7 },
+      { label: "Name", x: X0 + 7, w: 42 },
+      { label: "Mobile", x: X0 + 49, w: 27 },
+      { label: "Community", x: X0 + 76, w: 28 },
+      { label: "Status", x: X0 + 104, w: 24 },
+      { label: "Orders", x: X0 + 128, w: 12 },
+      { label: "First login", x: X0 + 140, w: 25 },
+      { label: "Last login", x: X0 + 165, w: 25 },
     ];
     const fit = (text: string, width: number) => {
       let t = text;
@@ -1162,7 +1167,7 @@ function CustomersTab() {
     };
     const drawHeader = (y: number) => {
       doc.setFillColor(20, 91, 66);
-      doc.rect(X0, y, 181, 8, "F");
+      doc.rect(X0, y, 190, 8, "F");
       doc.setFont("helvetica", "bold");
       doc.setFontSize(10.5);
       doc.setTextColor(255, 255, 255);
@@ -1194,19 +1199,20 @@ function CustomersTab() {
       }
       if (idx % 2 === 1) {
         doc.setFillColor(245, 245, 240);
-        doc.rect(X0, y, 181, 7, "F");
+        doc.rect(X0, y, 190, 7, "F");
       }
       doc.setTextColor(30, 30, 30);
       doc.text(String(idx + 1), cols[1].x - 3, y + 5);
       doc.text(fit(r.name, cols[1].w - 3), cols[1].x + 1.5, y + 5);
       doc.text(fit(r.phone, cols[2].w - 3), cols[2].x + 1.5, y + 5);
+      doc.text(fit(r.community_name || "-", cols[3].w - 3), cols[3].x + 1.5, y + 5);
       if (r.order_count > 0) doc.setTextColor(22, 101, 52);
       else doc.setTextColor(180, 83, 9);
-      doc.text(r.order_count > 0 ? "Ordered" : "Not ordered", cols[3].x + 1.5, y + 5);
+      doc.text(r.order_count > 0 ? "Ordered" : "Not ordered", cols[4].x + 1.5, y + 5);
       doc.setTextColor(30, 30, 30);
-      doc.text(String(r.order_count), cols[4].x + 1.5, y + 5);
-      doc.text(new Date(r.first_seen).toLocaleDateString("en-IN"), cols[5].x + 1.5, y + 5);
-      doc.text(new Date(r.last_seen).toLocaleDateString("en-IN"), cols[6].x + 1.5, y + 5);
+      doc.text(String(r.order_count), cols[5].x + 1.5, y + 5);
+      doc.text(new Date(r.first_seen).toLocaleDateString("en-IN"), cols[6].x + 1.5, y + 5);
+      doc.text(new Date(r.last_seen).toLocaleDateString("en-IN"), cols[7].x + 1.5, y + 5);
       y += 7;
     });
 
@@ -1365,6 +1371,9 @@ function CustomersTab() {
                 </div>
                 <div className="mt-1 text-sm text-muted-foreground">
                   First login: {new Date(r.first_seen).toLocaleDateString()}
+                </div>
+                <div className="text-sm text-muted-foreground">
+                  Community: {r.community_name || "—"}
                 </div>
               </div>
               <div className="flex flex-col items-end gap-1.5 text-right">

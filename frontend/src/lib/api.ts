@@ -111,8 +111,15 @@ export function validateAdminLogin({ data }: Args<{ adminId: string; password: s
 
 // -------------------------------------------------------- customer auth
 
-export function customerLogin({ data }: Args<{ name: string; phone: string }>) {
-  return post<{ token: string; phone: string; name: string }>("/api/auth/login", data);
+export function customerLogin({
+  data,
+}: Args<{ name: string; phone: string; community_name?: string | null }>) {
+  return post<{
+    token: string;
+    phone: string;
+    name: string;
+    community_name: string | null;
+  }>("/api/auth/login", data);
 }
 
 // ------------------------------------------------- public reads (catalog)
@@ -356,6 +363,7 @@ export function adminDailyStats(date: string) {
 export type AdminCustomerRow = {
   phone: string;
   name: string;
+  community_name: string | null;
   first_seen: string;
   last_seen: string;
   order_count: number;

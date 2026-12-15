@@ -109,19 +109,35 @@ async def customer_login(payload: dict, request: Request) -> dict:
             "Too many different numbers from this device. Please try again later."
         )
 
+    # Community picked at login (list pick or typed "Others" name).
+    # Optional at the API level for older clients; the login form
+    # requires it. Stored so the admin Customers tab can show it and
+    # checkout can pre-fill from it.
+    community_raw = payload.get("community_name")
+    community = (
+        community_raw.strip()[:120]
+        if isinstance(community_raw, str) and community_raw.strip()
+        else None
+    )
+
     # Record the login for the admin Customers tab (people who signed in
     # but never ordered, with name + mobile). Analytics only: a failure
     # here must never block a sign-in, so it is logged and swallowed.
     try:
         await db.execute(
             """
-            INSERT INTO customer_logins (phone, name, first_seen, last_seen)
-            VALUES ($1, $2, now(), now())
+            INSERT INTO customer_logins (phone, name, community_name, first_seen, last_seen)
+            VALUES ($1, $2, $3, now(), now())
             ON CONFLICT (phone) DO UPDATE
-               SET name = EXCLUDED.name, last_seen = now()
+               SET name = EXCLUDED.name, last_seen = now(),
+                   community_name = COALESCE(
+                       NULLIF(EXCLUDED.community_name, ''),
+                       customer_logins.community_name
+                   )
             """,
             phone,
             name.strip()[:80],
+            community,
         )
     except Exception:
         log.exception("recording customer login failed")
@@ -130,4 +146,5 @@ async def customer_login(payload: dict, request: Request) -> dict:
         "token": issue_token(CUSTOMER, phone, CUSTOMER_TTL_SECONDS),
         "phone": phone,
         "name": name.strip()[:80],
+        "community_name": community,
     }
