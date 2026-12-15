@@ -352,22 +352,23 @@ export function adminDailyStats(date: string) {
   return get<AdminDailyStats>(`/api/admin/daily-stats?date=${encodeURIComponent(date)}`);
 }
 
-export type AdminNonBuyerRow = {
+export type AdminCustomerRow = {
   phone: string;
   name: string;
   first_seen: string;
   last_seen: string;
+  order_count: number;
 };
 
-export type AdminNonBuyers = {
+export type AdminCustomers = {
   total_logins: number;
   with_orders: number;
   without_orders: number;
-  rows: AdminNonBuyerRow[];
+  rows: AdminCustomerRow[];
 };
 
-export function adminNonBuyers() {
-  return get<AdminNonBuyers>("/api/admin/non-buyers?limit=2000");
+export function adminCustomers() {
+  return get<AdminCustomers>("/api/admin/customers?limit=2000");
 }
 
 export function adminUpdateOrderStatus({

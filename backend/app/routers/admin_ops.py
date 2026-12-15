@@ -889,14 +889,16 @@ async def admin_daily_stats(date: str = "") -> dict:
     }
 
 
-@router.get("/non-buyers")
-async def admin_non_buyers(limit: int = 500) -> dict:
-    """People who logged in but have never placed an order (name + mobile).
+@router.get("/customers")
+async def admin_customers(limit: int = 500) -> dict:
+    """Everyone who has logged in, with how many orders they placed.
 
-    Phones are compared on their last 10 digits so formatting variants
-    (+91, spaces, dashes) cannot split one person into buyer +
-    non-buyer. Serves the admin Customers tab; the row list is bounded
-    like every other admin read.
+    Serves the admin Customers tab, which now shows buyers and
+    non-buyers together (each row carries order_count; 0 = never
+    ordered). Phones are compared on their last 10 digits so
+    formatting variants (+91, spaces, dashes) cannot split one
+    person into buyer + non-buyer. The row list is bounded like
+    every other admin read.
     """
     total = await db.fetchval("SELECT COUNT(*) FROM customer_logins")
     with_orders = await db.fetchval(
@@ -911,13 +913,12 @@ async def admin_non_buyers(limit: int = 500) -> dict:
     )
     rows = await db.fetch(
         """
-        SELECT c.phone, c.name, c.first_seen, c.last_seen
+        SELECT c.phone, c.name, c.first_seen, c.last_seen,
+               (SELECT COUNT(*) FROM orders o
+                 WHERE RIGHT(REGEXP_REPLACE(o.phone, '[^0-9]', '', 'g'), 10)
+                     = RIGHT(REGEXP_REPLACE(c.phone, '[^0-9]', '', 'g'), 10)
+               ) AS order_count
           FROM customer_logins c
-         WHERE NOT EXISTS (
-           SELECT 1 FROM orders o
-            WHERE RIGHT(REGEXP_REPLACE(o.phone, '[^0-9]', '', 'g'), 10)
-                = RIGHT(REGEXP_REPLACE(c.phone, '[^0-9]', '', 'g'), 10)
-         )
          ORDER BY c.last_seen DESC
          LIMIT $1
         """,

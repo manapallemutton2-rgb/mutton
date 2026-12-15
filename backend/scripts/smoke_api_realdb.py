@@ -309,15 +309,17 @@ def main() -> int:
             f"{res.status_code} {stats}",
         )
 
-        res = client.get("/api/admin/non-buyers", headers=headers)
-        nb = res.json() if res.status_code == 200 else {}
-        phones = {r.get("phone") for r in nb.get("rows", [])}
+        res = client.get("/api/admin/customers", headers=headers)
+        cust = res.json() if res.status_code == 200 else {}
+        by_phone = {r.get("phone"): r for r in cust.get("rows", [])}
+        buyer = by_phone.get("9812345670") or {}
+        nonbuyer = by_phone.get("9000000001") or {}
         check(
-            "non-buyers lists login-without-order, excludes buyer",
+            "customers lists everyone with order counts",
             res.status_code == 200
-            and "9000000001" in phones
-            and "9812345670" not in phones,
-            f"{res.status_code} phones={phones}",
+            and int(buyer.get("order_count") or 0) >= 1
+            and int(nonbuyer.get("order_count") or -1) == 0,
+            f"{res.status_code} buyer={buyer} nonbuyer={nonbuyer}",
         )
 
     passed = sum(1 for ok, _, _ in results if ok)
