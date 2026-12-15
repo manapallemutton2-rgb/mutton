@@ -172,15 +172,28 @@ sudo systemctl enable --now manapalle-web
 sudo mkdir -p /var/www/manapalle/media /var/www/certbot
 sudo chown -R manapalle:manapalle /var/www/manapalle/media
 
-# swap the hostname in deploy/nginx.conf first
-sudo cp deploy/nginx.conf /etc/nginx/sites-available/manapalle
+# 1. Start from the HTTP-only config and name the domain in it. certbot
+#    --nginx needs a server_name that matches the domain to issue for.
+sudo cp deploy/nginx-http.conf /etc/nginx/sites-available/manapalle
+sudo sed -i 's/server_name _;/server_name manapalleproducts.com www.manapalleproducts.com;/' \
+     /etc/nginx/sites-available/manapalle
 sudo ln -sf /etc/nginx/sites-available/manapalle /etc/nginx/sites-enabled/
 sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t && sudo systemctl reload nginx
 
-# certificate (needs DNS pointed at the server and port 80 open)
+# 2. Certificate. Needs DNS pointed at the server and port 80 open.
+#    ORDER MATTERS: deploy/nginx.conf references certificate files that do
+#    not exist until this step runs, so installing it first makes nginx -t
+#    fail. Certbot also patches the live config with the SSL block.
 sudo apt -y install certbot python3-certbot-nginx
-sudo certbot --nginx -d manapalle.example.com --redirect
+sudo certbot --nginx \
+     -d manapalleproducts.com -d www.manapalleproducts.com \
+     --redirect --agree-tos --register-unsafely-without-email -n
+
+# 3. Now install the full HTTPS config from the repo (it already points at
+#    the certificate paths step 2 created) and reload.
+sudo cp deploy/nginx.conf /etc/nginx/sites-available/manapalle
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
 ---
@@ -204,7 +217,7 @@ from outside.
 curl -s localhost:8000/api/health          # {"ok":true}
 sudo -u manapalle /var/www/manapalle/backend/.venv/bin/python \
      /var/www/manapalle/backend/scripts/db_check.py
-curl -sI https://manapalle.example.com/     # 200
+curl -sI https://manapalleproducts.com/     # 200
 ```
 
 Then confirm the admin API actually rejects unauthenticated writes:
