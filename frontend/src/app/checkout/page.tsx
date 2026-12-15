@@ -6,19 +6,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle,
   ArrowLeft,
-  Bluetooth,
   MapPin,
   Home,
   FileText,
   Truck,
-  MessageCircle,
 } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
 import { CartItem, cartTotal, clearCart, getCart } from "@/lib/cart";
 import { calculatePriceBreakdown } from "@/lib/pricing";
 import { getPhone, getName } from "@/lib/session";
-import { isPrinterConnected, printReceipt as btPrintReceipt } from "@/lib/bt-printer";
 import {
   createRazorpayOrder,
   placePaidOrder,
@@ -28,7 +25,6 @@ import {
   getBlocks,
 } from "@/lib/api";
 import { useSettings } from "@/lib/use-settings";
-import { buildOrderThankYouMessage, buildShopWaLink } from "@/lib/whatsapp";
 import { usePageTitle } from "@/lib/use-page-title";
 
 type Community = { id: string; name: string };
@@ -63,11 +59,6 @@ export default function CheckoutPage() {
     total: number;
     created_at: string;
   } | null>(null);
-  const [doneItems, setDoneItems] = useState<
-    { product_name: string; unit: string; price: number; quantity: number }[]
-  >([]);
-  const [waLink, setWaLink] = useState("");
-  const [waStatus, setWaStatus] = useState<"sending" | "sent" | "manual" | "failed">("sending");
   const [isProcessing, setIsProcessing] = useState(false);
 
   useEffect(() => {
@@ -129,21 +120,6 @@ export default function CheckoutPage() {
       price: i.price,
       quantity: i.quantity,
     }));
-    const orderInfo = {
-      order_number: orderNumber,
-      customer_name: customerName,
-      flat_no: flatNo,
-      phone: phone || "",
-      community_name: community?.name || "",
-      block_name: block?.name || "",
-      total: snapshotTotal,
-      packing_note: packingNote || null,
-    };
-    const fallbackMsg = buildOrderThankYouMessage(orderInfo, snapshotItems);
-    const fallbackLink = buildShopWaLink(fallbackMsg);
-    setWaLink(fallbackLink);
-    setWaStatus("sending");
-
     clearCart();
     setDone(orderNumber);
     setDoneOrder({
@@ -159,10 +135,12 @@ export default function CheckoutPage() {
       total: snapshotTotal,
       created_at: new Date().toISOString(),
     });
-    setDoneItems(snapshotItems);
     queryClient.invalidateQueries({ queryKey: ["orders"] });
     queryClient.invalidateQueries({ queryKey: ["products", "active"] });
 
+    // Sent silently: the customer still gets the thank-you and bill on
+    // WhatsApp, but there is no confirmation card on this screen any more.
+    // The order has already succeeded, so a failed send is only logged.
     sendOrderWhatsApp({
       data: {
         phone: phone || "",
@@ -175,12 +153,7 @@ export default function CheckoutPage() {
         packing_note: packingNote || null,
         items: snapshotItems,
       },
-    })
-      .then((res) => {
-        if (res.waLink) setWaLink(res.waLink);
-        setWaStatus(res.sent ? "sent" : res.reason === "not-configured" ? "manual" : "failed");
-      })
-      .catch(() => setWaStatus("failed"));
+    }).catch((err) => console.warn("WhatsApp confirmation not sent", err));
   };
 
   const loadRazorpayScript = () => {
@@ -344,29 +317,6 @@ export default function CheckoutPage() {
 
   const placeOrder = handlePay;
 
-  const btPrint = async () => {
-    if (!doneOrder) return;
-    const ok = await btPrintReceipt({
-      orderNumber: doneOrder.order_number,
-      customerName: doneOrder.customer_name,
-      flatNo: doneOrder.flat_no,
-      phone: doneOrder.phone,
-      altPhone: doneOrder.alt_phone,
-      communityName: doneOrder.community_name,
-      blockName: doneOrder.block_name,
-      packingNote: doneOrder.packing_note,
-      items: doneItems.map((i) => ({
-        name: i.product_name,
-        unit: i.unit,
-        price: i.price,
-        quantity: i.quantity,
-      })),
-      total: doneOrder.total,
-      date: new Date(doneOrder.created_at).toLocaleString(),
-    });
-    if (!ok) alert("Print failed. Please check the printer connection.");
-  };
-
   if (done) {
     return (
       <div className="min-h-screen bg-background">
@@ -390,64 +340,9 @@ export default function CheckoutPage() {
               Need help? Call us at <span className="font-semibold text-primary">9030 90 1233</span>
             </p>
           </div>
-          {/* WhatsApp confirmation */}
-          <div className="mt-6 rounded-2xl border bg-card p-4 text-left sm:p-5">
-            <div className="flex items-center gap-2 font-semibold">
-              <MessageCircle className="h-5 w-5 text-green-600" />
-              WhatsApp confirmation
-            </div>
-            {waStatus === "sending" && (
-              <p className="mt-2 text-sm text-muted-foreground">
-                Sending thank-you + bill to your WhatsAppGÇª
-              </p>
-            )}
-            {waStatus === "sent" && (
-              <p className="mt-2 text-sm text-green-700">
-                Gï¿½ï¿½ Thank-you message with your order details has been sent to your WhatsApp number (
-                {doneOrder?.phone}).
-              </p>
-            )}
-            {(waStatus === "manual" || waStatus === "failed") && (
-              <>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {waStatus === "failed"
-                    ? "Auto-send failed Gï¿½ï¿½ tap below to get your bill on WhatsApp:"
-                    : "Tap below to get your thank-you bill on WhatsApp:"}
-                </p>
-                {waLink && (
-                  <a
-                    href={waLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-3 flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-6 py-3.5 text-base font-semibold text-white transition hover:brightness-95 active:scale-[0.98]"
-                  >
-                    <MessageCircle className="h-5 w-5" /> Get bill on WhatsApp
-                  </a>
-                )}
-              </>
-            )}
-            {waStatus === "sent" && waLink && (
-              <a
-                href={waLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-3 block text-center text-sm text-muted-foreground underline hover:text-foreground"
-              >
-                Open WhatsApp chat
-              </a>
-            )}
-          </div>
           <div className="mt-8 flex flex-col gap-3 sm:mt-10 sm:gap-4">
             {doneOrder && (
               <>
-                {isPrinterConnected() && (
-                  <button
-                    onClick={btPrint}
-                    className="flex items-center justify-center gap-3 rounded-xl bg-green-700 px-6 py-3.5 text-base font-semibold text-white transition hover:bg-green-800 active:scale-[0.98] sm:px-8 sm:py-4 sm:text-lg"
-                  >
-                    <Bluetooth className="h-5 w-5 sm:h-6 sm:w-6" /> Print via Bluetooth
-                  </button>
-                )}
                 <p className="text-sm text-muted-foreground sm:text-base">
                   Please take a screenshot of this page for your records.
                 </p>
@@ -467,104 +362,6 @@ export default function CheckoutPage() {
             </button>
           </div>
         </main>
-        {doneOrder && (
-          <div className="thermal-only">
-            <div className="thermal-page">
-              <div className="thermal-receipt">
-                <div style={{ textAlign: "center" }}>
-                  <img src="/MM.jpeg" alt="Logo" style={{ height: 48, margin: "0 auto" }} />
-                </div>
-                <h1 style={{ textAlign: "center", fontSize: 16, letterSpacing: 1 }}>
-                  MANAPALLE PRODUCTS
-                </h1>
-                <div style={{ textAlign: "center", fontSize: 10, marginBottom: "2mm" }}>
-                  {new Date(doneOrder.created_at).toLocaleString()}
-                </div>
-                <div style={{ textAlign: "center", fontSize: 10, marginBottom: "2mm" }}>
-                  Call: 9030 90 1233
-                </div>
-                <div className="divider-solid" />
-                <div
-                  className="row"
-                  style={{ borderBottom: "1px solid #000", paddingBottom: "1mm" }}
-                >
-                  <b style={{ fontSize: 13 }}>{doneOrder.customer_name}</b>
-                  <b style={{ fontSize: 12 }}>{doneOrder.order_number}</b>
-                </div>
-                <div style={{ fontSize: 11 }}>
-                  Flat: {doneOrder.flat_no || "-"} | {doneOrder.phone}
-                </div>
-                {doneOrder.alt_phone && (
-                  <div style={{ fontSize: 11 }}>Alt: {doneOrder.alt_phone}</div>
-                )}
-                <div style={{ fontSize: 11 }}>
-                  {doneOrder.community_name} / {doneOrder.block_name}
-                </div>
-                {doneOrder.packing_note && (
-                  <div style={{ fontSize: 11, fontWeight: 800, marginTop: "1mm" }}>
-                    Note: {doneOrder.packing_note}
-                  </div>
-                )}
-                <div className="divider" />
-                <table style={{ marginTop: "1mm" }}>
-                  <tbody>
-                    {doneItems.map((it, idx) => {
-                      const lineAmt = Math.round(Number(it.price) * Number(it.quantity));
-                      return (
-                        <tr key={idx}>
-                          <td style={{ fontSize: 11 }}>{it.product_name}</td>
-                          <td style={{ textAlign: "center", fontSize: 11 }}>
-                            {it.unit} x{it.quantity}
-                          </td>
-                          <td style={{ textAlign: "right", fontSize: 11 }}>INR {lineAmt}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                <div className="divider" />
-                {(() => {
-                  const rs = doneItems.reduce(
-                    (s, i) => s + Number(i.price) * Number(i.quantity),
-                    0,
-                  );
-                  const rb = calculatePriceBreakdown(rs);
-                  return (
-                    <>
-                      <div className="row" style={{ fontSize: 11 }}>
-                        <span>Subtotal</span>
-                        <span>INR {Math.round(rb.subtotal)}</span>
-                      </div>
-                      <div className="row" style={{ fontSize: 11 }}>
-                        <span>Platform fee (2%)</span>
-                        <span>INR {Math.round(rb.platformFee)}</span>
-                      </div>
-                      <div className="row" style={{ fontSize: 11 }}>
-                        <span>GST (5%)</span>
-                        <span>INR {Math.round(rb.gst)}</span>
-                      </div>
-                    </>
-                  );
-                })()}
-                <div className="row" style={{ fontWeight: 800, fontSize: 13 }}>
-                  <span>TOTAL</span>
-                  <span>INR {Math.round(Number(doneOrder.total))}</span>
-                </div>
-                <div
-                  style={{
-                    textAlign: "center",
-                    marginTop: "3mm",
-                    fontSize: 10,
-                    borderTop: "1px dashed #000",
-                    paddingTop: "1mm",
-                  }}
-                >
-                  Thank you! Visit again
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     );
   }
