@@ -2052,11 +2052,11 @@ function OrdersTab() {
   // early return that skips them makes the next render report "Rendered fewer
   // hooks than expected" (#310) and blow up the whole tab.
   //
-  // The tallies cover EVERY date, not just the selected one — that is the point
-  // of printing them: an empty day has to look empty before it is clicked. The
-  // community dialog gets its own tally so its calendar shows which days *this*
-  // community had orders.
-  const orderCounts = useMemo(() => countOrdersByDay(allOrders), [allOrders]);
+  // The tally covers EVERY date, not just the selected one — that is the point
+  // of printing it in the calendar: an empty day has to look empty before it
+  // is clicked. It is scoped to the community the dialog is open on, so the
+  // popup calendar shows which days *this* community had orders. (The main
+  // list no longer has a calendar — it uses a compact date picker below.)
   const communityCounts = useMemo(() => {
     const community = communities.find((c) => c.id === selected);
     return community
@@ -2225,7 +2225,7 @@ function OrdersTab() {
             </div>
 
             {/* Which day this delivery list is for. Shares state with the
-                calendar further down the page, so the dialog, the order list
+                date picker further down the page, so the dialog, the order list
                 and the printed sheet can never disagree about the date. */}
             <div className="mb-4">
               <MonthCalendar
@@ -2470,15 +2470,39 @@ function OrdersTab() {
       </div>
 
       <div className="no-print mt-8">
-        <div className="mb-4">
-          <MonthCalendar
+        {/* Compact day picker for the list. The full month calendar lives
+            only in the community popup, where the day's print list is
+            built; here the list just needs "which day" without the big
+            calendar taking the screen. Both controls write the same
+            selectedDate, so list, piles and printed sheet never disagree. */}
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <label
+            htmlFor="orders-date"
+            className="text-sm font-semibold text-muted-foreground"
+          >
+            Orders for
+          </label>
+          <input
+            id="orders-date"
+            type="date"
             value={selectedDate}
-            onChange={(v) => {
-              setSelectedDate(v);
+            onChange={(e) => {
+              if (e.target.value) {
+                setSelectedDate(e.target.value);
+                setPage(0);
+              }
+            }}
+            className="rounded-lg border bg-card px-3 py-2 text-sm font-medium text-foreground shadow-sm outline-none focus:ring-2 focus:ring-primary"
+          />
+          <button
+            onClick={() => {
+              setSelectedDate(todayDateString());
               setPage(0);
             }}
-            counts={orderCounts}
-          />
+            className="rounded-lg border bg-card px-3 py-2 text-sm font-medium shadow-sm transition hover:bg-muted active:scale-[0.98]"
+          >
+            Today
+          </button>
         </div>
         <div className="no-print mb-4 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-muted-foreground">
