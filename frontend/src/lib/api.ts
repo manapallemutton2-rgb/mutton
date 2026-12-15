@@ -428,6 +428,11 @@ export function placePaidOrder({
   return post<{ success: boolean; orderNumber: string }>("/api/payments/verify", data);
 }
 
+/** Cash on delivery: no Razorpay call, the order is written straight away. */
+export function placeCodOrder({ data }: Args<{ order: OrderInput; items: OrderItemInput[] }>) {
+  return post<{ success: boolean; orderNumber: string }>("/api/orders/place", data);
+}
+
 // ------------------------------------------------------------- whatsapp
 
 export type WhatsAppSendResult = {

@@ -22,6 +22,7 @@ import { isPrinterConnected, printReceipt as btPrintReceipt } from "@/lib/bt-pri
 import {
   createRazorpayOrder,
   placePaidOrder,
+  placeCodOrder,
   sendOrderWhatsApp,
   getCommunities,
   getBlocks,
@@ -43,6 +44,10 @@ export default function CheckoutPage() {
   const [flatNo, setFlatNo] = useState("");
   const [altPhone, setAltPhone] = useState("");
   const [packingNote, setPackingNote] = useState("");
+  // Nothing is pre-selected: the customer has to consciously choose between
+  // paying now and paying the delivery person, so an order can never be
+  // placed under a method they did not pick.
+  const [payMethod, setPayMethod] = useState<"online" | "cod" | null>(null);
   const [error, setError] = useState("");
   const [done, setDone] = useState<string | null>(null);
   const [doneOrder, setDoneOrder] = useState<{
@@ -212,6 +217,10 @@ export default function CheckoutPage() {
       setError("Your cart is empty");
       return;
     }
+    if (!payMethod) {
+      setError("Please choose how you would like to pay");
+      return;
+    }
 
     const phone = getPhone();
     if (!phone) {
@@ -228,29 +237,40 @@ export default function CheckoutPage() {
 
     setIsProcessing(true);
     try {
+      // Both payment paths send an identical order and cart — only what
+      // happens next differs.
+      const orderPayload = {
+        phone,
+        customer_name: customerName,
+        flat_no: flatNo,
+        alt_phone: altPhone || null,
+        packing_note: packingNote || null,
+        community_id: communityId,
+        block_id: blockId,
+        community_name: community.name,
+        block_name: block.name,
+        total,
+      };
+      const itemsPayload = items.map((i) => ({
+        product_id: i.product_id,
+        product_name: i.name,
+        unit: i.unit,
+        price: i.price,
+        quantity: i.quantity,
+      }));
+
+      // Cash on delivery never touches Razorpay: the order is written
+      // straight away and settled when it is handed over.
+      if (payMethod === "cod") {
+        const result = await placeCodOrder({
+          data: { order: orderPayload, items: itemsPayload },
+        });
+        finalizeOrderSuccess(result.orderNumber);
+        return;
+      }
+
       const rzpOrder = await createRazorpayOrder({
-        data: {
-          amount: total,
-          order: {
-            phone,
-            customer_name: customerName,
-            flat_no: flatNo,
-            alt_phone: altPhone || null,
-            packing_note: packingNote || null,
-            community_id: communityId,
-            block_id: blockId,
-            community_name: community.name,
-            block_name: block.name,
-            total,
-          },
-          items: items.map((i) => ({
-            product_id: i.product_id,
-            product_name: i.name,
-            unit: i.unit,
-            price: i.price,
-            quantity: i.quantity,
-          })),
-        },
+        data: { amount: total, order: orderPayload, items: itemsPayload },
       });
 
       await loadRazorpayScript();
@@ -299,25 +319,8 @@ export default function CheckoutPage() {
 
       const result = await placePaidOrder({
         data: {
-          order: {
-            phone,
-            customer_name: customerName,
-            flat_no: flatNo,
-            alt_phone: altPhone || null,
-            packing_note: packingNote || null,
-            community_id: communityId,
-            block_id: blockId,
-            community_name: community.name,
-            block_name: block.name,
-            total: total,
-          },
-          items: items.map((i) => ({
-            product_id: i.product_id,
-            product_name: i.name,
-            unit: i.unit,
-            price: i.price,
-            quantity: i.quantity,
-          })),
+          order: orderPayload,
+          items: itemsPayload,
           payment: {
             razorpay_order_id: paymentResponse.razorpay_order_id,
             razorpay_payment_id: paymentResponse.razorpay_payment_id,
@@ -731,6 +734,47 @@ export default function CheckoutPage() {
                   <span className="text-primary">INR {Math.round(total)}</span>
                 </div>
               </div>
+
+              {/* Nothing is pre-selected: both options are shown neutral and
+                  the submit button stays disabled until one is tapped, so an
+                  order can never be placed under a method the customer did
+                  not pick. */}
+              <div className="mt-4 border-t pt-4 sm:mt-5 sm:pt-5">
+                <p className="mb-2 text-sm font-medium">How would you like to pay?</p>
+                <div className="grid gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod("online")}
+                    aria-pressed={payMethod === "online"}
+                    className={`rounded-xl border px-4 py-3 text-left transition ${
+                      payMethod === "online"
+                        ? "border-primary bg-primary/10 ring-2 ring-primary"
+                        : "border-border bg-background hover:bg-muted"
+                    }`}
+                  >
+                    <span className="block text-sm font-semibold">Pay Online</span>
+                    <span className="block text-xs text-muted-foreground">
+                      UPI, card or netbanking
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod("cod")}
+                    aria-pressed={payMethod === "cod"}
+                    className={`rounded-xl border px-4 py-3 text-left transition ${
+                      payMethod === "cod"
+                        ? "border-primary bg-primary/10 ring-2 ring-primary"
+                        : "border-border bg-background hover:bg-muted"
+                    }`}
+                  >
+                    <span className="block text-sm font-semibold">Cash on Delivery</span>
+                    <span className="block text-xs text-muted-foreground">
+                      Pay when your order arrives
+                    </span>
+                  </button>
+                </div>
+              </div>
+
               {error && (
                 <div className="mt-3 rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive sm:mt-4 sm:px-5 sm:py-4 sm:text-base">
                   {error}
@@ -738,14 +782,20 @@ export default function CheckoutPage() {
               )}
               <button
                 type="submit"
-                disabled={isProcessing || !ordersOpen}
+                disabled={isProcessing || !ordersOpen || !payMethod}
                 className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3.5 text-base font-semibold text-primary-foreground transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50 sm:mt-6 sm:py-4 sm:text-lg"
               >
                 {isProcessing
-                  ? "Processing Payment..."
+                  ? payMethod === "cod"
+                    ? "Placing Order..."
+                    : "Processing Payment..."
                   : !ordersOpen
                     ? "Orders Closed"
-                    : "Pay Online"}
+                    : !payMethod
+                      ? "Choose a payment method"
+                      : payMethod === "cod"
+                        ? "Place Order (Cash on Delivery)"
+                        : "Pay Online"}
               </button>
             </div>
           </div>

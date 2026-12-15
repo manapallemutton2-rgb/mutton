@@ -200,14 +200,17 @@ async def place_order(request: Request, payload: dict) -> dict:
     # 1. Create the order with the server-computed total. Every value is
     #    coerced to a bounded string first — a dict/list here would reach
     #    asyncpg and raise `ParameterType` (500 instead of 400).
+    #    `payment_method` is written explicitly rather than left NULL: the
+    #    admin splits the day into online vs cash, and NULL was what the old
+    #    app left behind for every cash order.
     row = await db.fetchrow(
         """
         INSERT INTO orders (
           phone, customer_name, flat_no, alt_phone, packing_note,
           community_id, block_id, community_name, block_name,
-          total, status, payment_status
+          total, status, payment_status, payment_method
         )
-        VALUES ($1, $2, $3, $4, $5, $6::uuid, $7::uuid, $8, $9, $10, 'pending', 'unpaid')
+        VALUES ($1, $2, $3, $4, $5, $6::uuid, $7::uuid, $8, $9, $10, 'pending', 'unpaid', 'cod')
         RETURNING id, order_number
         """,
         _as_text(order.get("phone"), "Phone", 20),
