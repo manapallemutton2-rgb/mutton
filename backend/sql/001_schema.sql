@@ -274,6 +274,7 @@ BEGIN
 END $$;
 
 INSERT INTO categories (name, slug, image_url) VALUES
+  ('Meat', 'meat', '/mutton.avif'),
   ('Mutton', 'mutton', '/mutton.avif'),
   ('Chicken', 'chicken', '/chicken.webp'),
   ('Fish', 'fish', '/fish.jpg'),

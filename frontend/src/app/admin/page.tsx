@@ -3092,7 +3092,15 @@ function ProductsTab() {
       searchQuery.trim() ? p.name.toLowerCase().includes(searchQuery.trim().toLowerCase()) : true,
     );
 
-  const categoryOptions = categories.map((item) => ({ slug: item.slug, name: item.name }));
+  // "Meat" is a storefront grouping of mutton/chicken/fish/prawns, not a
+  // product category: keep it out of the product dropdowns and filters so
+  // products are tagged with their real category (and subcategory) and land
+  // under Meat automatically. The row itself still lives in Admin →
+  // Categories, which reads `categories` directly and is where Meat's name,
+  // image and priority are edited.
+  const categoryOptions = categories
+    .filter((item) => String(item.slug || "").toLowerCase() !== "meat")
+    .map((item) => ({ slug: item.slug, name: item.name }));
 
   const { data: subcategories = [] } = useQuery<Subcategory[]>({
     queryKey: ["admin", "subcategories"],

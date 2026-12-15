@@ -27,7 +27,12 @@ type Product = {
   priority?: number | null;
   description?: string | null;
 };
-type PublicCategory = { name: string; slug: string; image_url?: string | null };
+type PublicCategory = {
+  name: string;
+  slug: string;
+  image_url?: string | null;
+  priority?: number | null;
+};
 type PublicSubcategory = {
   name: string;
   slug: string;
@@ -61,6 +66,15 @@ function prettifySlug(slug: string): string {
     .join(" ");
 }
 
+// "Meat" groups the meat/seafood categories. Products keep their real
+// category (and subcategory); this page simply collects every member's
+// products and heads each run with the member's name, in the order the
+// member priorities in Admin → Categories dictate. Keep in sync with the
+// same block in app/shop/page.tsx.
+const MEAT_SLUG = "meat";
+const MEAT_MEMBER_SLUGS = ["mutton", "chicken", "fish", "prawns"];
+const isMeatMember = (slug: string) => MEAT_MEMBER_SLUGS.includes(slug);
+
 export default function CategoryPage() {
   const { category } = useParams<{ category: string }>();
   const navigate = useNavigate();
@@ -89,13 +103,35 @@ export default function CategoryPage() {
     image: publicCategory?.image_url || fallbackMeta.image,
   };
 
+  // On the Meat page the member categories act as sections, ordered by the
+  // priorities set for them in Admin → Categories.
+  const isMeat = categorySlug === MEAT_SLUG;
+  const meatMemberOrder = [...MEAT_MEMBER_SLUGS].sort((a, b) => {
+    const pa =
+      categoryRows.find((c) => c.slug === a)?.priority ?? Number.MAX_SAFE_INTEGER;
+    const pb =
+      categoryRows.find((c) => c.slug === b)?.priority ?? Number.MAX_SAFE_INTEGER;
+    return pa - pb;
+  });
+  const memberIndex = (slug: string) => {
+    const idx = meatMemberOrder.indexOf(slug);
+    return idx === -1 ? meatMemberOrder.length : idx;
+  };
+  const memberLabel = (slug: string) =>
+    categoryRows.find((c) => c.slug === slug)?.name || prettifySlug(slug);
+
   const { data: publicSubcategories = [] } = useQuery<PublicSubcategory[]>({
     queryKey: ["subcategories", "public", categorySlug],
     queryFn: async () => {
       try {
         const rows = await getSubcategories();
         return rows
-          .filter((item) => String(item.category_slug || "").toLowerCase() === categorySlug)
+          .filter((item) => {
+            const owner = String(item.category_slug || "").toLowerCase();
+            // Meat has no subcategories of its own — borrow its members' so
+            // the section sub-headings still show real names.
+            return isMeat ? isMeatMember(owner) : owner === categorySlug;
+          })
           .sort(
             (a, b) =>
               (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
@@ -173,11 +209,20 @@ export default function CategoryPage() {
 
   const filtered = products
     .filter((p) => {
-      const matchesCategory = String(p.category || "").toLowerCase() === categorySlug;
+      const slug = String(p.category || "").toLowerCase();
+      const matchesCategory = isMeat
+        ? isMeatMember(slug) || slug === MEAT_SLUG
+        : slug === categorySlug;
       const matchesSearch = p.name.toLowerCase().includes(search.toLowerCase());
       return matchesCategory && matchesSearch;
     })
     .sort((a, b) => {
+      if (isMeat) {
+        const byMember =
+          memberIndex(String(a.category || "").toLowerCase()) -
+          memberIndex(String(b.category || "").toLowerCase());
+        if (byMember !== 0) return byMember;
+      }
       const pa = a.priority ?? 9999;
       const pb = b.priority ?? 9999;
       if (pa !== pb) return pa - pb;
@@ -349,7 +394,9 @@ export default function CategoryPage() {
         <div className="flex gap-3 md:block">
           <aside className="md:hidden sticky top-2 z-10 w-[72px] shrink-0 overflow-y-auto overscroll-contain rounded-xl border bg-muted/30 py-1 h-[calc(100dvh-160px)]">
             <ul className="space-y-0.5 px-1 py-1">
-              {categoryRows.map((cat) => {
+              {categoryRows
+                .filter((cat) => !isMeatMember(cat.slug))
+                .map((cat) => {
                 const activeCat = cat.slug === categorySlug;
                 return (
                   <li key={cat.slug}>
@@ -422,12 +469,26 @@ export default function CategoryPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
             {filtered.map((p, idx) => (
               <div key={p.id} className="contents">
-                {p.subcategory &&
-                  (idx === 0 || filtered[idx - 1]?.subcategory !== p.subcategory) && (
+                {isMeat &&
+                  (idx === 0 || filtered[idx - 1]?.category !== p.category) && (
                     <h2 className="col-span-full mt-3 border-b pb-2 text-lg font-bold text-primary first:mt-0">
+                      {memberLabel(String(p.category || "").toLowerCase())}
+                    </h2>
+                  )}
+                {p.subcategory &&
+                  (idx === 0 ||
+                    filtered[idx - 1]?.subcategory !== p.subcategory ||
+                    (isMeat && filtered[idx - 1]?.category !== p.category)) && (
+                    <h3
+                      className={
+                        isMeat
+                          ? "col-span-full mt-2 text-base font-bold text-foreground/80"
+                          : "col-span-full mt-3 border-b pb-2 text-lg font-bold text-primary first:mt-0"
+                      }
+                    >
                       {publicSubcategories.find((item) => item.slug === p.subcategory)?.name ||
                         p.subcategory}
-                    </h2>
+                    </h3>
                   )}
                 <div className={`animate-slide-up stagger-${Math.min(idx + 1, 6)}`}>
                   <ProductCard

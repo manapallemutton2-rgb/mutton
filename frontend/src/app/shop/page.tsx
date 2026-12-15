@@ -43,6 +43,17 @@ function prettifySlug(slug: string): string {
     .join(" ");
 }
 
+// "Meat" groups the meat/seafood categories. Their rows stay in the database
+// (names, priorities and subcategories are still edited per category in
+// Admin → Categories, and products keep their real category), but the shop
+// home shows ONE Meat card instead of four, and the Meat page lists every
+// member's products under its own heading. A product added under any member
+// category therefore appears under Meat automatically — nothing to tag.
+// Keep in sync with the same block in app/shop/[category]/page.tsx.
+const MEAT_SLUG = "meat";
+const MEAT_MEMBER_SLUGS = ["mutton", "chicken", "fish", "prawns"];
+const isMeatMember = (slug: string) => MEAT_MEMBER_SLUGS.includes(slug);
+
 function sortProductsByPriority<T extends { priority?: number | null; name: string }>(
   list: T[],
 ): T[] {
@@ -110,25 +121,45 @@ export default function ShopPage() {
     retry: 1,
   });
 
-  const categories = Array.from(
+  // Member categories collapse into the single Meat card. The meat slug is
+  // added even before its categories row exists (backend/sql/003), so the
+  // four member ranges never become unreachable from the home screen; its
+  // position then falls back to the earliest member's priority until the
+  // row lands and Admin → Categories takes over.
+  const allSlugs = Array.from(
     new Set([
       ...publicCategories.map((category) => category.slug),
       ...products.map((product) => product.category),
     ]),
   )
     .map((s) => String(s || "").toLowerCase())
-    .filter(Boolean)
-    .sort((a, b) => {
-      const aCategory = publicCategories.find((category) => category.slug === a);
-      const bCategory = publicCategories.find((category) => category.slug === b);
-      return (
-        (aCategory?.priority ?? Number.MAX_SAFE_INTEGER) -
-        (bCategory?.priority ?? Number.MAX_SAFE_INTEGER)
-      );
-    });
+    .filter(Boolean);
+  const visibleSlugs = allSlugs.filter((slug) => !isMeatMember(slug));
+  if (allSlugs.some(isMeatMember) && !visibleSlugs.includes(MEAT_SLUG)) {
+    visibleSlugs.push(MEAT_SLUG);
+  }
+  const priorityOf = (slug: string): number => {
+    if (slug === MEAT_SLUG) {
+      const own = publicCategories.find((category) => category.slug === MEAT_SLUG)?.priority;
+      if (own != null) return own;
+      const memberPriorities = publicCategories
+        .filter((category) => isMeatMember(category.slug))
+        .map((category) => category.priority)
+        .filter((p): p is number => p != null);
+      return memberPriorities.length ? Math.min(...memberPriorities) : Number.MAX_SAFE_INTEGER;
+    }
+    return (
+      publicCategories.find((category) => category.slug === slug)?.priority ??
+      Number.MAX_SAFE_INTEGER
+    );
+  };
+  const categories = visibleSlugs.sort((a, b) => priorityOf(a) - priorityOf(b));
   const categoryCounts = categories.reduce(
     (acc, cat) => {
-      acc[cat] = products.filter((p) => p.category === cat).length;
+      acc[cat] =
+        cat === MEAT_SLUG
+          ? products.filter((p) => isMeatMember(p.category) || p.category === MEAT_SLUG).length
+          : products.filter((p) => p.category === cat).length;
       return acc;
     },
     {} as Record<string, number>,
