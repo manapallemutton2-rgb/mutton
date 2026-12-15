@@ -74,7 +74,7 @@ function prettifySlug(slug: string): string {
 // elsewhere whose name contains chicken/mutton/fish/prawn still belongs to
 // that member. Keep in sync with the same block in app/shop/page.tsx.
 const MEAT_SLUG = "meat";
-const MEAT_MEMBER_SLUGS = ["mutton", "chicken", "fish", "prawns"];
+const MEAT_MEMBER_SLUGS = ["mutton", "chicken", "fish", "prawns", "eggs"];
 const MEAT_KEYWORDS = ["mutton", "chicken", "fish", "prawn"];
 // A category is a member when its slug IS a meat word or CONTAINS one —
 // "country-chicken" is chicken-family and belongs under Meat too.
