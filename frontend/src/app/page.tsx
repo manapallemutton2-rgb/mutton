@@ -19,7 +19,9 @@ export default function Index() {
       }
       if (!sessionStorage.getItem("mm_site_visit_recorded")) {
         sessionStorage.setItem("mm_site_visit_recorded", "1");
-        recordSiteVisitor({ data: { visitorId: vid } }).catch(() => {});
+        recordSiteVisitor({
+          data: { visitorId: vid, phone: getPhone() || undefined },
+        }).catch(() => {});
       }
     }
     const p = getPhone();

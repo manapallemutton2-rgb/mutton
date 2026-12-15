@@ -370,6 +370,12 @@ export function adminNonBuyers() {
   return get<AdminNonBuyers>("/api/admin/non-buyers?limit=2000");
 }
 
+export function adminUpdateOrderStatus({
+  data,
+}: Args<{ id: string; status: string }>) {
+  return post<{ success: boolean; status: string }>("/api/admin/orders/status", data);
+}
+
 export type AdminOrderRow = {
   id: string;
   order_number: string;
@@ -386,6 +392,8 @@ export type AdminOrderRow = {
   status: string;
   payment_status: string;
   payment_method: string | null;
+  email: string | null;
+  fulfillment_status: string;
   razorpay_order_id: string | null;
   razorpay_payment_id: string | null;
   created_at: string;
@@ -418,7 +426,9 @@ export function adminDeleteStorageImage({ data }: Args<{ imageUrl: string }>) {
 
 // ----------------------------------------------------------------- site
 
-export function recordSiteVisitor({ data }: Args<{ visitorId: string }>) {
+export function recordSiteVisitor({
+  data,
+}: Args<{ visitorId: string; phone?: string | null }>) {
   return post<{ ok: boolean }>("/api/site/visitor", data);
 }
 
@@ -441,6 +451,7 @@ type OrderInput = {
   customer_name: string;
   flat_no: string;
   alt_phone: string | null;
+  email: string | null;
   packing_note: string | null;
   community_id: string;
   block_id: string;

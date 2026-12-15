@@ -43,6 +43,11 @@ export function ProductCard({
   const [selected, setSelected] = useState<string>(sizes[0]?.label ?? p.unit);
   const [qty, setQty] = useState(1);
   const [addedMsg, setAddedMsg] = useState("");
+  // Remember which URL failed so the "No Image" block replaces a broken
+  // image instead of the browser's broken-icon. Keyed by URL: swapping in
+  // a fixed image later recovers without any effect wiring.
+  const [brokenUrl, setBrokenUrl] = useState("");
+  const showImage = Boolean(p.image_url) && brokenUrl !== p.image_url;
 
   // Keep selection valid if sizes change.
   const current = sizes.find((s) => s.label === selected) ?? sizes[0];
@@ -85,12 +90,13 @@ export function ProductCard({
     <div className="group flex h-full flex-col overflow-hidden rounded-xl border bg-card shadow-sm transition hover:shadow-md">
       {/* Image */}
       <div className="relative aspect-[4/3] shrink-0 overflow-hidden">
-        {p.image_url ? (
+        {showImage ? (
           <img
-            src={p.image_url}
+            src={p.image_url ?? undefined}
             alt={p.name}
             className="h-full w-full object-cover transition duration-500 group-hover:scale-110"
             loading="lazy"
+            onError={() => p.image_url && setBrokenUrl(p.image_url)}
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-muted text-xs text-muted-foreground">

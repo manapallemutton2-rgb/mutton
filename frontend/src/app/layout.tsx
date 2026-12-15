@@ -4,6 +4,7 @@ import { AppShell } from "./shell";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://manapalleproducts.com"),
   title: "Manapalle Products - Order Fresh Products Online",
   description:
     "Fresh from the Village, Straight to Your Home. Order fresh products delivered to your community.",
@@ -12,13 +13,24 @@ export const metadata: Metadata = {
     title: "Manapalle Products - Order Fresh Products Online",
     description:
       "Fresh from the Village, Straight to Your Home. Order fresh products delivered to your community.",
+    url: "https://manapalleproducts.com",
+    siteName: "Manapalle Products",
     type: "website",
+    images: [
+      {
+        url: "/lamb.jpg",
+        width: 1200,
+        height: 630,
+        alt: "Manapalle Products - fresh mutton and chicken from the village",
+      },
+    ],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title: "Manapalle Products - Order Fresh Products Online",
     description:
       "Fresh from the Village, Straight to Your Home. Order fresh meat delivered to your community.",
+    images: ["/lamb.jpg"],
   },
 };
 

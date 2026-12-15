@@ -4,7 +4,7 @@ import { useNavigate } from "@/lib/router";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getPhone, getRole } from "@/lib/session";
-import { getProducts, getCategories } from "@/lib/api";
+import { getProducts, getCategories, recordSiteVisitor } from "@/lib/api";
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
 import { PosterPopup } from "@/components/PosterPopup";
@@ -93,6 +93,17 @@ export default function ShopPage() {
   useEffect(() => {
     const phone = getPhone();
     const role = getRole();
+    // Attribute this visit to the logged-in number when there is one
+    // (same once-per-session guard as the home page ping).
+    if (typeof window !== "undefined" && !sessionStorage.getItem("mm_site_visit_recorded")) {
+      sessionStorage.setItem("mm_site_visit_recorded", "1");
+      let vid = localStorage.getItem("mm_visitor_id");
+      if (!vid) {
+        vid = crypto.randomUUID();
+        localStorage.setItem("mm_visitor_id", vid);
+      }
+      recordSiteVisitor({ data: { visitorId: vid, phone: phone || undefined } }).catch(() => {});
+    }
     if (!phone) {
       navigate({ to: "/login" });
       return;

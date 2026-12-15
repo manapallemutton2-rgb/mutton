@@ -77,6 +77,7 @@ import {
   adminListProducts,
   adminDailyStats,
   adminNonBuyers,
+  adminUpdateOrderStatus,
   getSettings,
   getCategories,
   getSubcategories,
@@ -129,6 +130,8 @@ type Order = {
   total: number;
   status: string;
   payment_status: string;
+  email: string | null;
+  fulfillment_status: string;
   created_at: string;
 };
 type OrderItem = {
@@ -265,8 +268,12 @@ function StatsTab() {
     queryFn: async () => {
       try {
         const rows = await adminListOrders();
+        // Cancelled orders are excluded from every headline number: they
+        // produced no revenue and their stock was returned.
         return rows.filter(
-          (o) => o.payment_status === "paid" || o.payment_status === "unpaid",
+          (o) =>
+            (o.payment_status === "paid" || o.payment_status === "unpaid") &&
+            o.fulfillment_status !== "cancelled",
         ) as Order[];
       } catch (err) {
         console.error("Failed to load orders:", err);
@@ -1286,11 +1293,19 @@ function CustomersTab() {
                   First login: {new Date(r.first_seen).toLocaleDateString()}
                 </div>
               </div>
-              <div className="text-right">
+              <div className="flex flex-col items-end gap-1.5 text-right">
                 <div className="font-mono font-bold text-primary">{r.phone}</div>
                 <div className="text-sm text-muted-foreground">
                   Last login: {new Date(r.last_seen).toLocaleDateString()}
                 </div>
+                <a
+                  href={`https://wa.me/91${r.phone.replace(/\D/g, "").slice(-10)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-lg bg-[#25D366] px-2.5 py-1 text-xs font-semibold text-white transition hover:brightness-95 active:scale-[0.98]"
+                >
+                  WhatsApp
+                </a>
               </div>
             </div>
           ))}
@@ -2123,6 +2138,14 @@ function OrdersTab() {
     [items],
   );
 
+  const orderStatusMutation = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: string }) =>
+      adminUpdateOrderStatus({ data: { id, status } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin", "orders"] }),
+    onError: (err) =>
+      alert(err instanceof Error ? err.message : "Failed to update order status"),
+  });
+
   const deleteOrderMutation = useMutation({
     mutationFn: async (orderId: string) => {
       await adminDeleteOrder({ data: { id: orderId } });
@@ -2801,6 +2824,30 @@ function OrdersTab() {
                   </button>
                 </div>
               </div>
+              <div className="mt-3 flex items-center gap-2">
+                <span className="text-sm text-muted-foreground">Status</span>
+                <select
+                  value={
+                    ["placed", "packed", "out_for_delivery", "delivered", "cancelled"].includes(
+                      o.fulfillment_status ?? "",
+                    )
+                      ? o.fulfillment_status
+                      : "placed"
+                  }
+                  disabled={orderStatusMutation.isPending}
+                  onChange={(e) =>
+                    orderStatusMutation.mutate({ id: o.id, status: e.target.value })
+                  }
+                  aria-label="Order status"
+                  className="rounded-md border bg-background px-2 py-1.5 text-sm font-medium"
+                >
+                  <option value="placed">Placed</option>
+                  <option value="packed">Packed</option>
+                  <option value="out_for_delivery">Out for delivery</option>
+                  <option value="delivered">Delivered</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
               <div className="mt-3 text-base font-medium">{o.customer_name || "-"}</div>
               <div className="text-sm text-muted-foreground">
                 Flat {o.flat_no || "-"} | {o.phone}
@@ -2864,7 +2911,32 @@ function OrdersTab() {
                     INR {Math.round(Number(o.total))}
                   </td>
                   <td className="p-3 text-right">
-                    <div className="flex justify-end gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <select
+                        value={
+                          [
+                            "placed",
+                            "packed",
+                            "out_for_delivery",
+                            "delivered",
+                            "cancelled",
+                          ].includes(o.fulfillment_status ?? "")
+                            ? o.fulfillment_status
+                            : "placed"
+                        }
+                        disabled={orderStatusMutation.isPending}
+                        onChange={(e) =>
+                          orderStatusMutation.mutate({ id: o.id, status: e.target.value })
+                        }
+                        aria-label="Order status"
+                        className="rounded-md border bg-background px-2 py-1.5 text-xs font-medium"
+                      >
+                        <option value="placed">Placed</option>
+                        <option value="packed">Packed</option>
+                        <option value="out_for_delivery">Out for delivery</option>
+                        <option value="delivered">Delivered</option>
+                        <option value="cancelled">Cancelled</option>
+                      </select>
                       {isPrinterConnected() && (
                         <button
                           onClick={() => doBtPrint(o)}

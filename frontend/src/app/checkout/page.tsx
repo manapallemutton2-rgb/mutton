@@ -39,6 +39,7 @@ export default function CheckoutPage() {
   const [blockId, setBlockId] = useState("");
   const [flatNo, setFlatNo] = useState("");
   const [altPhone, setAltPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [packingNote, setPackingNote] = useState("");
   // Nothing is pre-selected: the customer has to consciously choose between
   // paying now and paying the delivery person, so an order can never be
@@ -186,6 +187,10 @@ export default function CheckoutPage() {
       setError("Alternative mobile number must be 10 digits");
       return;
     }
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError("Email address looks invalid");
+      return;
+    }
     if (items.length === 0) {
       setError("Your cart is empty");
       return;
@@ -217,6 +222,7 @@ export default function CheckoutPage() {
         customer_name: customerName,
         flat_no: flatNo,
         alt_phone: altPhone || null,
+        email: email.trim() || null,
         packing_note: packingNote || null,
         community_id: communityId,
         block_id: blockId,
@@ -472,6 +478,22 @@ export default function CheckoutPage() {
                     onChange={(e) => setAltPhone(e.target.value.replace(/\D/g, ""))}
                     className="w-full bg-transparent px-3 py-3.5 text-sm outline-none sm:px-4 sm:py-4 sm:text-base"
                     placeholder="10-digit mobile (optional)"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-sm font-medium sm:mb-2 sm:text-base">
+                  Email <span className="text-muted-foreground">(optional)</span>
+                </label>
+                <div className="flex items-center overflow-hidden rounded-xl border bg-background transition focus-within:ring-2 focus-within:ring-primary">
+                  <input
+                    type="email"
+                    inputMode="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full bg-transparent px-3 py-3.5 text-sm outline-none sm:px-4 sm:py-4 sm:text-base"
+                    placeholder="you@example.com (optional)"
                   />
                 </div>
               </div>
