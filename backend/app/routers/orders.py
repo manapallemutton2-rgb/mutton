@@ -50,6 +50,16 @@ async def _orders_open() -> bool:
     return value != "false"
 
 
+async def _cod_min_total() -> float:
+    """Minimum order total for Cash on Delivery (setting, default 1000)."""
+    raw = await db.fetchval("SELECT value FROM settings WHERE key = 'cod_min_total'")
+    try:
+        value = float(raw) if raw else 1000.0
+    except (TypeError, ValueError):
+        return 1000.0
+    return value if value > 0 else 1000.0
+
+
 def _as_text(value: Any, field: str, max_length: int = 500) -> str:
     """Coerce a form field to a bounded string, or reject it."""
     if not isinstance(value, str) or not value.strip():
@@ -222,6 +232,15 @@ async def place_order(request: Request, payload: dict) -> dict:
     await _check_stock(priced)
 
     breakdown = calculate_price_breakdown(subtotal)
+
+    # COD is only offered on larger orders (setting cod_min_total,
+    # default 1000). Enforced here, not just in the UI, so a direct API
+    # call cannot bypass it. The comparison uses the SERVER total.
+    cod_min = await _cod_min_total()
+    if float(breakdown["total"]) < cod_min:
+        raise RuntimeError(
+            f"Cash on Delivery is available only for orders above ₹{int(cod_min):,}."
+        )
 
     # 1. Create the order with the server-computed total. Every value is
     #    coerced to a bounded string first — a dict/list here would reach

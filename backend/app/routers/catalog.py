@@ -31,6 +31,7 @@ PUBLIC_SETTINGS = frozenset(
         "site_visits",
         "popup_posters",
         "shop_whatsapp_number",
+        "cod_min_total",
     }
 )
 

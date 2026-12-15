@@ -241,6 +241,13 @@ export default function CheckoutPage() {
       // Cash on delivery never touches Razorpay: the order is written
       // straight away and settled when it is handed over.
       if (payMethod === "cod") {
+        if (total < codMin) {
+          setError(
+            `Cash on Delivery is available only for orders above ₹${codMin.toLocaleString("en-IN")}. Please pay online or add more items.`,
+          );
+          setIsProcessing(false);
+          return;
+        }
         const result = await placeCodOrder({
           data: { order: orderPayload, items: itemsPayload },
         });
@@ -320,6 +327,16 @@ export default function CheckoutPage() {
   const subtotal = cartTotal(items);
   const priceBreakdown = calculatePriceBreakdown(subtotal);
   const total = priceBreakdown.total;
+  const codMinParsed = Number(settings?.cod_min_total);
+  const codMin =
+    Number.isFinite(codMinParsed) && codMinParsed > 0 ? codMinParsed : 1000;
+  const codAllowed = total >= codMin;
+
+  // If the cart drops below the COD threshold after COD was picked,
+  // clear the selection so the submit button cannot promise COD.
+  useEffect(() => {
+    if (!codAllowed && payMethod === "cod") setPayMethod(null);
+  }, [codAllowed, payMethod]);
 
   const placeOrder = handlePay;
 
@@ -578,20 +595,32 @@ export default function CheckoutPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPayMethod("cod")}
+                    onClick={() => codAllowed && setPayMethod("cod")}
                     aria-pressed={payMethod === "cod"}
+                    aria-disabled={!codAllowed}
                     className={`rounded-xl border px-4 py-3 text-left transition ${
-                      payMethod === "cod"
+                      payMethod === "cod" && codAllowed
                         ? "border-primary bg-primary/10 ring-2 ring-primary"
-                        : "border-border bg-background hover:bg-muted"
+                        : codAllowed
+                          ? "border-border bg-background hover:bg-muted"
+                          : "cursor-not-allowed border-border bg-muted/50 opacity-60"
                     }`}
                   >
                     <span className="block text-sm font-semibold">Cash on Delivery</span>
                     <span className="block text-xs text-muted-foreground">
-                      Pay when your order arrives
+                      {codAllowed
+                        ? "Pay when your order arrives"
+                        : `Available on orders above ₹${codMin.toLocaleString("en-IN")}`}
                     </span>
                   </button>
                 </div>
+                {!codAllowed && (
+                  <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-400 sm:text-sm">
+                    Cash on Delivery is available only for orders above ₹
+                    {codMin.toLocaleString("en-IN")}. Please pay online, or add
+                    more items to your cart.
+                  </p>
+                )}
               </div>
 
               {error && (

@@ -258,6 +258,51 @@ def main() -> int:
             f"{res.status_code} price={price}",
         )
 
+        # COD threshold: with the setting raised above any cart total the
+        # server must reject COD placement (UI bypass cannot work).
+        client.post(
+            "/api/admin/settings/update",
+            json={"key": "cod_min_total", "value": "99999"},
+            headers=headers,
+        )
+        res = client.post(
+            "/api/orders/place",
+            json={
+                "order": {
+                    "phone": "9812345670",
+                    "customer_name": "Smoke Buyer",
+                    "flat_no": "101",
+                    "alt_phone": None,
+                    "email": None,
+                    "packing_note": None,
+                    "community_id": ids["community_id"],
+                    "block_id": ids["block_id"],
+                    "community_name": "Smoke Valley",
+                    "block_name": "Tower 1",
+                    "total": 1,
+                },
+                "items": [
+                    {
+                        "product_id": product_id,
+                        "product_name": "Smoke Mutton",
+                        "unit": "kg",
+                        "price": 1,
+                        "quantity": 1,
+                    }
+                ],
+            },
+        )
+        check(
+            "COD below threshold rejected by server",
+            res.status_code == 400 and "Cash on Delivery" in res.text,
+            f"{res.status_code} {res.text[:140]}",
+        )
+        client.post(
+            "/api/admin/settings/update",
+            json={"key": "cod_min_total", "value": "1000"},
+            headers=headers,
+        )
+
         # ------------------------------------------------- lifecycle + stock
         res = client.post(
             "/api/admin/orders/status",

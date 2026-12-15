@@ -317,7 +317,8 @@ ON CONFLICT DO NOTHING;
 INSERT INTO settings (key, value) VALUES
   ('maintenance_mode', 'false'),
   ('maintenance_message', 'We are currently under maintenance. Please try again later.'),
-  ('orders_open', 'true')
+  ('orders_open', 'true'),
+  ('cod_min_total', '1000')
 ON CONFLICT (key) DO NOTHING;
 
 COMMIT;
