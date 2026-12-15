@@ -1,0 +1,32 @@
+[Unit]
+Description=Manapalle Products web (Next.js)
+After=network.target manapalle-api.service
+Wants=manapalle-api.service
+
+[Service]
+Type=exec
+User=manapalle
+Group=manapalle
+WorkingDirectory=/var/www/manapalle/frontend
+EnvironmentFile=/var/www/manapalle/.env
+# Next.js is a thin layer over pre-rendered pages here; 768 MB is plenty and
+# leaves the rest of the 4 GB box to Postgres and the API.
+Environment=NODE_ENV=production
+Environment=HOSTNAME=127.0.0.1
+Environment=PORT=3000
+Environment=NODE_OPTIONS=--max-old-space-size=768
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+Restart=always
+RestartSec=3
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/www/manapalle/frontend/.next
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

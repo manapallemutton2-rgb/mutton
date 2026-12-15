@@ -1,4 +1,4 @@
-# Logs
+# --------------------------------------------------------------- tooling
 logs
 *.log
 npm-debug.log*
@@ -7,25 +7,39 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
-.output
-.vinxi
-.tanstack/**
-.nitro
-*.local
+node_modules/
 
-# Environment secrets
+# --------------------------------------------------------------- Next.js
+frontend/.next/
+frontend/out/
+*.tsbuildinfo
+
+# ------------------------------------------------------- Python / FastAPI
+__pycache__/
+*.py[cod]
+.venv/
+backend/.venv/
+.pytest_cache/
+.mypy_cache/
+
+# ------------------------------------------------------- environment secrets
 .env
 .env.local
 .env.*.local
 
-# Wrangler / Cloudflare
-.wrangler/
-.dev.vars
+# ------------------------------------------------- local working documents
+# Contains a live rzp_live_ key pair and a screenshot of the server's SSH
+# login. Never belongs in the repository — move it somewhere outside the
+# project and rotate the Razorpay key.
+MM DOCS/
 
-# Editor directories and files
+# ------------------------------------------- uploaded product images (server)
+# Written at runtime to MEDIA_DIR (/var/www/manapalle/media on the VPS) and
+# served by nginx — not source, so never committed.
+media/
+backend/media/
+
+# ------------------------------------------------------------ editor / OS
 .vscode/*
 !.vscode/extensions.json
 .idea

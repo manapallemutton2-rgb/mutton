@@ -1,0 +1,443 @@
+/**
+ * Typed client for the FastAPI backend.
+ *
+ * Every function keeps the exact call signature the legacy TanStack server
+ * functions had (`fn({ data: {...} })`) so route components port over with only
+ * an import change. Failures reject with an `Error` carrying the server's
+ * message, which is what the UI already displays via `err.message`.
+ */
+
+import { clearSession, getToken } from "@/lib/session";
+
+/** Origin the browser calls. Empty by default = same origin as the page. */
+const API_ORIGIN: string = (
+  process.env.NEXT_PUBLIC_API_ORIGIN ?? ""
+).replace(/\/$/, "");
+
+type Args<T> = { data: T };
+
+/** Every API call gets a hard deadline so a stalled backend can never leave
+ * the UI spinning forever (orders/payments included). */
+const DEFAULT_TIMEOUT_MS = 60_000;
+
+/** Pick the session token a path needs.
+
+ * `/api/admin/*` mutations require the admin token (except login, which is how
+ * you obtain it); `/api/orders/history` requires the customer token. Public
+ * reads and checkout carry none.
+ *
+ * Reads through `getToken()` so the storage key lives in exactly one place.
+ */
+function tokenFor(path: string): string | null {
+  if (typeof window === "undefined") return null;
+  if (path.startsWith("/api/admin/") && !path.endsWith("/login")) {
+    return getToken();
+  }
+  if (path.startsWith("/api/orders/history")) {
+    return getToken();
+  }
+  return null;
+}
+
+async function request<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  const token = tokenFor(path);
+  try {
+    res = await fetch(`${API_ORIGIN}${path}`, {
+      ...init,
+      signal: init?.signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(init?.headers || {}),
+      },
+    });
+  } catch (err) {
+    const name = err instanceof Error ? err.name : "";
+    if (name === "TimeoutError" || name === "AbortError") {
+      throw new Error("Request timed out. Please try again.");
+    }
+    throw new Error("Network error. Please check your connection and try again.");
+  }
+
+  const text = await res.text();
+  let body: unknown = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  }
+
+  if (!res.ok) {
+    const detail =
+      body && typeof body === "object" && typeof (body as { detail?: unknown }).detail === "string"
+        ? (body as { detail: string }).detail
+        : null;
+    // An expired/invalid admin token sends the operator back to the login screen
+    // instead of silently failing every save. `clearSession()` also fires the
+    // `session-updated` event the header listens to.
+    if (res.status === 401 && path.startsWith("/api/admin/")) {
+      if (typeof window !== "undefined") {
+        clearSession();
+      }
+    }
+    throw new Error(detail || `Request failed (${res.status})`);
+  }
+
+  return body as T;
+}
+
+function post<T = unknown>(path: string, data?: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "POST",
+    body: JSON.stringify(data ?? {}),
+  });
+}
+
+function get<T = unknown>(path: string): Promise<T> {
+  return request<T>(path, { method: "GET" });
+}
+
+// ----------------------------------------------------------- admin auth
+
+export function validateAdminLogin({ data }: Args<{ adminId: string; password: string }>) {
+  return post<{ valid: boolean; error?: string; token?: string }>(
+    "/api/admin/login",
+    data,
+  );
+}
+
+// -------------------------------------------------------- customer auth
+
+export function customerLogin({ data }: Args<{ name: string; phone: string }>) {
+  return post<{ token: string; phone: string; name: string }>("/api/auth/login", data);
+}
+
+// ------------------------------------------------- public reads (catalog)
+//
+// These replace the queries the browser used to run directly against Supabase.
+
+export function getSettings() {
+  return get<Record<string, string>>("/api/settings");
+}
+
+export function getProducts() {
+  return get<ProductRow[]>("/api/products");
+}
+
+export function getCategories() {
+  return get<CategoryRow[]>("/api/categories");
+}
+
+export function getSubcategories() {
+  return get<SubcategoryRow[]>("/api/subcategories");
+}
+
+export function getCommunities() {
+  return get<CommunityRow[]>("/api/communities");
+}
+
+export function getBlocks() {
+  return get<BlockRow[]>("/api/blocks");
+}
+
+export function getOrderHistory({ data }: Args<{ phone: string }>) {
+  const qs = encodeURIComponent(data.phone);
+  return get<{ orders: OrderHistoryRow[] }>(`/api/orders/history?phone=${qs}`);
+}
+
+// ------------------------------------------------------------------ types
+
+export type ProductRow = {
+  id: string;
+  name: string;
+  unit: string;
+  price: number;
+  image_url: string | null;
+  active: boolean;
+  stock: number | null;
+  category: string;
+  subcategory: string | null;
+  priority: number | null;
+  description: string | null;
+  created_at?: string;
+};
+
+export type CategoryRow = {
+  id: string;
+  name: string;
+  slug: string;
+  image_url: string | null;
+  priority: number | null;
+};
+
+export type SubcategoryRow = {
+  id: string;
+  category_slug: string;
+  name: string;
+  slug: string;
+  priority: number | null;
+};
+
+export type CommunityRow = { id: string; name: string };
+export type BlockRow = { id: string; community_id: string; name: string };
+
+export type OrderHistoryItem = {
+  product_name: string;
+  unit: string;
+  price: number;
+  quantity: number;
+};
+
+export type OrderHistoryRow = {
+  id: string;
+  order_number: string;
+  customer_name: string;
+  community_name: string;
+  block_name: string;
+  flat_no: string;
+  total: number;
+  status: string;
+  payment_status: string;
+  created_at: string;
+  items: OrderHistoryItem[];
+};
+
+
+// --------------------------------------------------------------- products
+
+export function adminUpdateProduct({ data }: Args<{ id: string; updates: Record<string, unknown> }>) {
+  return post<{ success: boolean }>("/api/admin/products/update", data);
+}
+
+export function adminDeleteProduct({ data }: Args<{ id: string }>) {
+  return post<{ success: boolean }>("/api/admin/products/delete", data);
+}
+
+export function adminInsertProduct({ data }: Args<Record<string, unknown>>) {
+  return post<{ success: boolean }>("/api/admin/products/insert", data);
+}
+
+export function adminRemoveProductImage({
+  data,
+}: Args<{ productId: string; imageUrl?: string | null }>) {
+  return post<{ success: boolean }>("/api/admin/products/remove-image", data);
+}
+
+// -------------------------------------------------------------- settings
+
+export function adminUpdateSettings({ data }: Args<{ key: string; value: string }>) {
+  return post<{ success: boolean }>("/api/admin/settings/update", data);
+}
+
+// ----------------------------------------------------------- communities
+
+export function adminInsertCommunity({ data }: Args<{ name: string }>) {
+  return post<{ success: boolean }>("/api/admin/communities/insert", data);
+}
+
+export function adminDeleteCommunity({ data }: Args<{ id: string }>) {
+  return post<{ success: boolean }>("/api/admin/communities/delete", data);
+}
+
+export function adminUpdateCommunity({ data }: Args<{ id: string; name: string }>) {
+  return post<{ success: boolean }>("/api/admin/communities/update", data);
+}
+
+// ---------------------------------------------------------------- blocks
+
+export function adminInsertBlock({ data }: Args<{ community_id: string; name: string }>) {
+  return post<{ success: boolean }>("/api/admin/blocks/insert", data);
+}
+
+export function adminUpdateBlock({ data }: Args<{ id: string; name: string }>) {
+  return post<{ success: boolean }>("/api/admin/blocks/update", data);
+}
+
+export function adminDeleteBlock({ data }: Args<{ id: string }>) {
+  return post<{ success: boolean }>("/api/admin/blocks/delete", data);
+}
+
+// ------------------------------------------------------------ categories
+
+export function adminInsertCategory({ data }: Args<Record<string, unknown>>) {
+  return post<{ success: boolean }>("/api/admin/categories/insert", data);
+}
+
+export function adminUpdateCategory({ data }: Args<Record<string, unknown>>) {
+  return post<{ success: boolean }>("/api/admin/categories/update", data);
+}
+
+export function adminDeleteCategory({ data }: Args<{ id: string }>) {
+  return post<{ success: boolean }>("/api/admin/categories/delete", data);
+}
+
+// --------------------------------------------------------- subcategories
+
+export function adminInsertSubcategory({ data }: Args<Record<string, unknown>>) {
+  return post<{ success: boolean }>("/api/admin/subcategories/insert", data);
+}
+
+export function adminUpdateSubcategory({ data }: Args<Record<string, unknown>>) {
+  return post<{ success: boolean }>("/api/admin/subcategories/update", data);
+}
+
+export function adminDeleteSubcategory({ data }: Args<{ id: string }>) {
+  return post<{ success: boolean }>("/api/admin/subcategories/delete", data);
+}
+
+// ---------------------------------------------------------------- orders
+
+export function adminDeleteOrder({ data }: Args<{ id: string }>) {
+  return post<{ success: boolean }>("/api/admin/orders/delete", data);
+}
+
+export function adminDeleteAllOrders({ data }: Args<{ confirm: string }>) {
+  return post<{ success: boolean }>("/api/admin/orders/delete-all", data);
+}
+
+// ------------------------------------------------------------ admin reads
+//
+// Orders/order_items carry customer PII, so the admin panel fetches them from
+// these authenticated endpoints instead of reading Supabase directly.
+//
+// Both reads are bounded server-side: `order_items` grows forever, and the
+// panel polls both every 10 seconds, so an unbounded dump would ship the whole
+// table on each tick. `adminListOrderItems` therefore asks only for the rows
+// belonging to the orders it already has — which is exactly what the UI joins
+// on anyway.
+
+const MAX_ADMIN_ORDERS = 5000;
+
+export function adminListOrders({ limit }: { limit?: number } = {}) {
+  const capped = Math.min(Math.max(Math.trunc(limit ?? 2000), 1), MAX_ADMIN_ORDERS);
+  return get<AdminOrderRow[]>(`/api/admin/orders?limit=${capped}`);
+}
+
+export function adminListOrderItems({ orderIds }: { orderIds: string[] }) {
+  if (orderIds.length === 0) return Promise.resolve([] as AdminOrderItemRow[]);
+  const csv = orderIds.slice(0, MAX_ADMIN_ORDERS).map(encodeURIComponent).join(",");
+  return get<AdminOrderItemRow[]>(`/api/admin/order-items?order_ids=${csv}`);
+}
+
+export function adminListProducts() {
+  return get<AdminProductRow[]>("/api/admin/products");
+}
+
+export type AdminOrderRow = {
+  id: string;
+  order_number: string;
+  phone: string;
+  customer_name: string;
+  flat_no: string;
+  alt_phone: string | null;
+  packing_note: string | null;
+  community_id: string | null;
+  block_id: string | null;
+  community_name: string;
+  block_name: string;
+  total: number;
+  status: string;
+  payment_status: string;
+  payment_method: string | null;
+  razorpay_order_id: string | null;
+  razorpay_payment_id: string | null;
+  created_at: string;
+};
+
+export type AdminOrderItemRow = {
+  id: string;
+  order_id: string;
+  product_id: string | null;
+  product_name: string;
+  unit: string;
+  price: number;
+  quantity: number;
+  created_at: string;
+};
+
+export type AdminProductRow = ProductRow & { created_at: string };
+
+// --------------------------------------------------------------- images
+
+export function adminUploadImage({
+  data,
+}: Args<{ fileName: string; base64: string; contentType: string }>) {
+  return post<{ publicUrl: string }>("/api/admin/images/upload", data);
+}
+
+export function adminDeleteStorageImage({ data }: Args<{ imageUrl: string }>) {
+  return post<{ success: boolean }>("/api/admin/images/delete", data);
+}
+
+// ----------------------------------------------------------------- site
+
+export function recordSiteVisitor({ data }: Args<{ visitorId: string }>) {
+  return post<{ ok: boolean }>("/api/site/visitor", data);
+}
+
+export function getSiteVisitorCount() {
+  return get<{ count: number }>("/api/site/visitor-count");
+}
+
+// --------------------------------------------------------------- orders
+
+type OrderItemInput = {
+  product_id: string;
+  product_name: string;
+  unit: string;
+  price: number;
+  quantity: number;
+};
+
+type OrderInput = {
+  phone: string;
+  customer_name: string;
+  flat_no: string;
+  alt_phone: string | null;
+  packing_note: string | null;
+  community_id: string;
+  block_id: string;
+  community_name: string;
+  block_name: string;
+  total: number;
+};
+
+type PaymentInput = {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+};
+
+// ------------------------------------------------------------- payments
+
+export function createRazorpayOrder({
+  data,
+}: Args<{ amount: number; items: OrderItemInput[]; order: OrderInput }>) {
+  return post<{ orderId: string; amount: number; currency: string; keyId: string }>(
+    "/api/payments/create-order",
+    data,
+  );
+}
+
+export function placePaidOrder({
+  data,
+}: Args<{ order: OrderInput; items: OrderItemInput[]; payment: PaymentInput }>) {
+  return post<{ success: boolean; orderNumber: string }>("/api/payments/verify", data);
+}
+
+// ------------------------------------------------------------- whatsapp
+
+export type WhatsAppSendResult = {
+  sent: boolean;
+  reason: string;
+  detail?: string;
+  waLink: string;
+  message: string;
+};
+
+export function sendOrderWhatsApp({ data }: Args<Record<string, unknown>>) {
+  return post<WhatsAppSendResult>("/api/whatsapp/send", data);
+}

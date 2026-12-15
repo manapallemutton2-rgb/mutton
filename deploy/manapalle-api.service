@@ -1,0 +1,37 @@
+[Unit]
+Description=Manapalle Products API (FastAPI)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=exec
+User=manapalle
+Group=manapalle
+WorkingDirectory=/var/www/manapalle/backend
+EnvironmentFile=/var/www/manapalle/.env
+# Uploaded images live outside the code tree so a deploy never touches them.
+Environment=MEDIA_DIR=/var/www/manapalle/media
+# uVicorn workers: 4 is a good fit for 4 GB RAM alongside Postgres + Node.
+# Each worker opens its own asyncpg pool (max_size=10), so keep max_size * workers
+# under ~40 connections.
+ExecStart=/var/www/manapalle/backend/.venv/bin/uvicorn app.main:app \
+          --host 127.0.0.1 --port 8000 --workers 4 --loop uvloop --http httptools
+Restart=always
+RestartSec=3
+
+# Give in-flight requests a moment to drain on deploy.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# Hardening — the app only needs its own directory and outbound network.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/www/manapalle/media
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

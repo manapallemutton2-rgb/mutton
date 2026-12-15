@@ -1,0 +1,293 @@
+"""Order placement without online payment (cash on delivery).
+
+Port of `legacy/src/lib/place-order.server.ts`, rewritten over PostgreSQL.
+
+Fixes over the Supabase version:
+  * quantity must be a positive, *finite* number (a negative quantity used to
+    *increase* stock through the deduct RPC; `NaN`/`Infinity` slipped through
+    `quantity <= 0` because both comparisons are false, and neither can be
+    encoded as a Postgres `numeric`)
+  * `true`/`false` are rejected — `bool` is a subclass of `int`, so a boolean
+    quantity used to pass `isinstance(quantity, int)`
+  * the total and every line price are recomputed server-side from the products
+    table — the client's numbers are never trusted
+  * the `orders_open` switch is enforced here too, not only on the payment path
+  * a failed stock deduction removes the order_items as well as the order row
+  * UUIDs are validated before they reach a `$n::uuid` cast (a garbage string
+    raises `InvalidUUID` and turned a 400 into a 500)
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from typing import Any
+
+from fastapi import APIRouter, Request
+
+from .. import db, ratelimit
+from ..ratelimit import client_key
+from ..services.common import convert_quantity, fetch_units
+from ..services.pricing import calculate_price_breakdown, js_round
+
+router = APIRouter(prefix="/api/orders", tags=["orders"])
+
+# A cart is a few dozen lines at most; anything larger is not a shopper.
+MAX_ITEMS = 100
+# Generous for a real customer re-submitting a failed checkout, tight enough
+# that one host cannot hammer the stock-deduction path.
+PLACE_LIMIT, PLACE_WINDOW = 12, 60.0
+
+# A cart line must be a real product id, not a lookup-key oracle.
+_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+async def _orders_open() -> bool:
+    value = await db.fetchval("SELECT value FROM settings WHERE key = 'orders_open'")
+    return value != "false"
+
+
+def _as_text(value: Any, field: str, max_length: int = 500) -> str:
+    """Coerce a form field to a bounded string, or reject it."""
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeError("Invalid order data")
+    text = value.strip()
+    if len(text) > max_length:
+        raise RuntimeError(f"{field} is too long")
+    return text
+
+
+def _optional_text(value: Any, max_length: int = 500) -> str:
+    """Optional free-text field: absent/empty is fine, non-strings are not."""
+    if value is None or value == "":
+        return ""
+    if not isinstance(value, str):
+        raise RuntimeError("Invalid order data")
+    return value.strip()[:max_length]
+
+
+def _validate_order(order: dict[str, Any]) -> None:
+    for field in ("phone", "customer_name", "flat_no", "community_name", "block_name"):
+        _as_text(order.get(field), field)
+    # Re-checked here because `_price_items` stores the value the caller sent;
+    # the shape matters more than the content (the UI picks these from lists).
+    _uuid_or_none(order.get("community_id"))
+    _uuid_or_none(order.get("block_id"))
+
+
+def _validate_items(items: list[Any]) -> list[dict[str, Any]]:
+    if len(items) > MAX_ITEMS:
+        raise RuntimeError(f"An order can contain at most {MAX_ITEMS} items")
+
+    cleaned: list[dict[str, Any]] = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            raise RuntimeError("Invalid order data")
+
+        quantity = raw.get("quantity")
+        # `bool` subclasses `int`, so exclude it explicitly; `NaN`/`±Infinity`
+        # fail `isfinite` and would otherwise poison the total.
+        if isinstance(quantity, bool) or not isinstance(quantity, (int, float)):
+            raise RuntimeError("Quantity must be a positive number")
+        if not math.isfinite(quantity) or quantity <= 0:
+            raise RuntimeError("Quantity must be a positive number")
+        # One customer should never need more than this; also bounds the
+        # `converted` arithmetic against overflow.
+        if quantity > 10_000:
+            raise RuntimeError("Quantity is too large")
+
+        cleaned.append(raw)
+    return cleaned
+
+
+async def _price_items(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float]:
+    """Recompute every line price from the products table and return the subtotal."""
+    product_ids = [
+        str(i["product_id"])
+        for i in items
+        if isinstance(i.get("product_id"), str) and _UUID_RE.match(i["product_id"])
+    ]
+    products: dict[str, dict[str, Any]] = {}
+    if product_ids:
+        rows = await db.fetch(
+            "SELECT id, name, unit, price, stock FROM products WHERE id = ANY($1::uuid[])",
+            product_ids,
+        )
+        products = {row["id"]: row for row in rows}
+
+    units = await fetch_units(list(products))
+
+    priced: list[dict[str, Any]] = []
+    subtotal = 0.0
+    for item in items:
+        product_id = str(item.get("product_id") or "")
+        product = products.get(product_id)
+        if product is None:
+            # Deliberately the same message for "not a UUID", "deleted" and
+            # "unknown" — probing for which is which tells an attacker nothing.
+            raise RuntimeError(f'Product "{item.get("product_name")}" is no longer available.')
+
+        unit = str(item.get("unit") or "")
+        product_unit = units.get(product_id) or "kg"
+        # The unit the customer picked must match how the product is sold.
+        if unit and unit != product_unit and unit not in ("500g", "750g", "1kg", "kg"):
+            raise RuntimeError(f'Invalid unit for "{product["name"]}".')
+        if len(unit) > 20:
+            raise RuntimeError(f'Invalid unit for "{product["name"]}".')
+
+        quantity = float(item["quantity"])
+        line_price = js_round(float(product["price"]))
+        subtotal += js_round(line_price * quantity)
+
+        priced.append(
+            {
+                "product_id": product_id,
+                "product_name": product["name"],
+                "unit": unit or product_unit,
+                "price": line_price,
+                "quantity": quantity,
+                "converted": convert_quantity(product_unit, unit, quantity),
+                "stock": product["stock"],
+            }
+        )
+
+    return priced, js_round(subtotal)
+
+
+
+async def _check_stock(priced: list[dict[str, Any]]) -> None:
+    """Fail fast before anything is written when stock is already short."""
+    for line in priced:
+        stock = line["stock"]
+        if stock is None:
+            continue  # NULL = unlimited
+        if float(stock) < float(line["converted"]):
+            raise RuntimeError(
+                f'Insufficient stock for "{line["product_name"]}". '
+                f"Only {stock} available."
+            )
+
+
+@router.post("/place")
+async def place_order(request: Request, payload: dict) -> dict:
+    # Throttle before the work: this endpoint runs stock deductions and writes
+    # two tables, so it is the most expensive unauthenticated route we have.
+    ratelimit.enforce(
+        "orders-place",
+        client_key(request),
+        PLACE_LIMIT,
+        PLACE_WINDOW,
+        "Too many orders from this device. Please wait a moment and try again.",
+    )
+
+    order = payload.get("order")
+    items = payload.get("items")
+    if not isinstance(order, dict) or not isinstance(items, list) or len(items) == 0:
+        raise RuntimeError("Invalid order data")
+
+    if not await _orders_open():
+        raise RuntimeError("Orders are currently closed.")
+
+    _validate_order(order)
+    cleaned = _validate_items(items)
+    priced, subtotal = await _price_items(cleaned)
+    await _check_stock(priced)
+
+    breakdown = calculate_price_breakdown(subtotal)
+
+    # 1. Create the order with the server-computed total. Every value is
+    #    coerced to a bounded string first — a dict/list here would reach
+    #    asyncpg and raise `ParameterType` (500 instead of 400).
+    row = await db.fetchrow(
+        """
+        INSERT INTO orders (
+          phone, customer_name, flat_no, alt_phone, packing_note,
+          community_id, block_id, community_name, block_name,
+          total, status, payment_status
+        )
+        VALUES ($1, $2, $3, $4, $5, $6::uuid, $7::uuid, $8, $9, $10, 'pending', 'unpaid')
+        RETURNING id, order_number
+        """,
+        _as_text(order.get("phone"), "Phone", 20),
+        _as_text(order.get("customer_name"), "Name", 120),
+        _as_text(order.get("flat_no"), "Flat number", 40),
+        _optional_text(order.get("alt_phone"), 20),
+        _optional_text(order.get("packing_note"), 500),
+        _uuid_or_none(order.get("community_id")),
+        _uuid_or_none(order.get("block_id")),
+        _as_text(order.get("community_name"), "Community", 120),
+        _as_text(order.get("block_name"), "Block", 120),
+        breakdown["total"],
+    )
+    if row is None:
+        raise RuntimeError("Failed to create order")
+
+    order_id = row["id"]
+
+    # 2. Insert order items with server-side prices.
+    try:
+        await db.executemany(
+            """
+            INSERT INTO order_items (order_id, product_id, product_name, unit, price, quantity)
+            VALUES ($1, $2::uuid, $3, $4, $5, $6)
+            """,
+            [
+                (
+                    order_id,
+                    line["product_id"],
+                    line["product_name"],
+                    line["unit"],
+                    line["price"],
+                    line["quantity"],
+                )
+                for line in priced
+            ],
+        )
+    except Exception:
+        await db.execute("DELETE FROM orders WHERE id = $1", order_id)
+        raise
+
+    # 3. Deduct stock. On failure remove BOTH the items and the order row —
+    #    the old code left orphaned order_items behind.
+    deducted: list[tuple[str, float]] = []
+
+    async def rollback() -> None:
+        for product_id, qty in deducted:
+            await db.execute(
+                "SELECT restore_product_stock($1::uuid, $2::numeric)", product_id, qty
+            )
+        await db.execute("DELETE FROM order_items WHERE order_id = $1", order_id)
+        await db.execute("DELETE FROM orders WHERE id = $1", order_id)
+
+    for line in priced:
+        result = await db.fetchrow(
+            "SELECT * FROM deduct_product_stock($1::uuid, $2::numeric)",
+            line["product_id"],
+            line["converted"],
+        )
+        if not result or not result.get("success"):
+            await rollback()
+            product_name = (result or {}).get("product_name") or line["product_name"]
+            available = (result or {}).get("available") or 0
+            raise RuntimeError(
+                f'Insufficient stock for "{product_name}". Only {available} available.'
+            )
+        deducted.append((line["product_id"], line["converted"]))
+
+    return {"success": True, "orderNumber": row["order_number"]}
+
+
+def _uuid_or_none(value: Any) -> str | None:
+    """Return ``value`` when it is a well-formed UUID, ``None`` when absent.
+
+    Anything else raises. asyncpg raises ``InvalidUUID`` on a malformed string
+    passed to a ``$n::uuid`` parameter, which surfaced as a 500 — and a 500 on
+    a bad client field is both wrong and noisy.
+    """
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or not _UUID_RE.match(value.strip()):
+        raise RuntimeError("Invalid order data")
+    return value.strip()

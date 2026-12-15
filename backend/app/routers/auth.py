@@ -1,0 +1,113 @@
+"""Customer session tokens.
+
+The old app stored name/phone straight in localStorage with no server
+involved, so anybody could read anybody's order history by editing a key.
+Login now goes through the backend, which signs a token bound to the phone
+number; `/api/orders/history` refuses any other phone.
+
+**Known limitation (documented deliberately):** login still accepts any phone
+number without proving ownership of it — there is no OTP, because the shop has
+no transactional SMS/WhatsApp provider (AiSensy is campaign-based). Until one
+is added, possession of a phone number is the authentication factor.
+
+What this module *does* do is make harvesting impractical:
+
+  * a hard per-IP budget on login attempts, so one host cannot mint tokens for
+    thousands of numbers;
+  * a per-phone budget, so a single number cannot be re-issued endlessly;
+  * a bounded distinct-phone budget per IP per day, which is what actually
+    caps enumeration volume.
+
+The complete fix is an OTP sent to the phone — see `verify_otp` notes in the
+README.
+"""
+
+from __future__ import annotations
+
+import re
+
+from fastapi import APIRouter, Request
+
+from .. import ratelimit
+from ..auth import CUSTOMER, CUSTOMER_TTL_SECONDS, issue_token
+from ..ratelimit import client_key
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+# Indian mobile numbers: 10 digits starting 6-9, optionally with +91/0 prefix.
+PHONE_RE = re.compile(r"^(?:\+?91|0)?([6-9]\d{9})$")
+
+# Login attempts: 10 per 5 minutes per IP (≈2,880/day ceiling — nowhere near
+# enough to sweep a 4-billion-number space, but plenty for real shoppers).
+LOGIN_IP_LIMIT, LOGIN_IP_WINDOW = 10, 300.0
+# The same number may only be re-issued 5 times per hour per process.
+LOGIN_PHONE_LIMIT, LOGIN_PHONE_WINDOW = 5, 3600.0
+# Distinct numbers one address may obtain tokens for in a rolling day.
+DISTINCT_PHONES_PER_IP = 10
+DISTINCT_WINDOW = 24 * 3600.0
+
+# ip -> phone numbers seen in the window (bounded by the per-IP cap above)
+_seen_phones: dict[str, dict[str, float]] = {}
+
+
+def normalize_phone(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    match = PHONE_RE.match(raw.strip().replace(" ", "").replace("-", ""))
+    return match.group(1) if match else None
+
+
+def _distinct_phone_budget(ip: str, phone: str) -> float | None:
+    """Seconds to wait, or None when this IP may still mint for `phone`."""
+    import time
+
+    now = time.monotonic()
+    seen = {p: t for p, t in _seen_phones.get(ip, {}).items() if now - t < DISTINCT_WINDOW}
+    if phone in seen or len(seen) < DISTINCT_PHONES_PER_IP:
+        seen[phone] = now
+        _seen_phones[ip] = seen
+        if len(_seen_phones) > 5000:
+            # Bound memory: drop the addresses with the oldest activity.
+            for stale in sorted(_seen_phones, key=lambda k: max(_seen_phones[k].values()))[:1000]:
+                _seen_phones.pop(stale, None)
+        return None
+    oldest = min(seen.values())
+    return max(0.0, oldest + DISTINCT_WINDOW - now)
+
+
+@router.post("/login")
+async def customer_login(payload: dict, request: Request) -> dict:
+    name = payload.get("name")
+    phone = normalize_phone(payload.get("phone"))
+
+    if not isinstance(name, str) or not name.strip():
+        raise RuntimeError("Please enter your name")
+    if not phone:
+        raise RuntimeError("Please enter a valid 10-digit mobile number")
+
+    ip = client_key(request)
+    ratelimit.enforce(
+        "auth-login-ip",
+        ip,
+        LOGIN_IP_LIMIT,
+        LOGIN_IP_WINDOW,
+        "Too many login attempts. Please wait a few minutes and try again.",
+    )
+    ratelimit.enforce(
+        "auth-login-phone",
+        phone,
+        LOGIN_PHONE_LIMIT,
+        LOGIN_PHONE_WINDOW,
+        "Too many attempts for this number. Please wait and try again.",
+    )
+    retry = _distinct_phone_budget(ip, phone)
+    if retry is not None:
+        raise RuntimeError(
+            "Too many different numbers from this device. Please try again later."
+        )
+
+    return {
+        "token": issue_token(CUSTOMER, phone, CUSTOMER_TTL_SECONDS),
+        "phone": phone,
+        "name": name.strip()[:80],
+    }
