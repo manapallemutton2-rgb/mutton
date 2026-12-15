@@ -75,7 +75,11 @@ function prettifySlug(slug: string): string {
 // that member. Keep in sync with the same block in app/shop/page.tsx.
 const MEAT_SLUG = "meat";
 const MEAT_MEMBER_SLUGS = ["mutton", "chicken", "fish", "prawns"];
-const isMeatMember = (slug: string) => MEAT_MEMBER_SLUGS.includes(slug);
+const MEAT_KEYWORDS = ["mutton", "chicken", "fish", "prawn"];
+// A category is a member when its slug IS a meat word or CONTAINS one —
+// "country-chicken" is chicken-family and belongs under Meat too.
+const isMeatMember = (slug: string) =>
+  MEAT_MEMBER_SLUGS.includes(slug) || MEAT_KEYWORDS.some((k) => slug.includes(k));
 const MEAT_NAME_KEYWORDS: Record<string, string[]> = {
   mutton: ["mutton"],
   chicken: ["chicken"],
@@ -83,7 +87,8 @@ const MEAT_NAME_KEYWORDS: Record<string, string[]> = {
   prawns: ["prawn"], // substring matches both "prawn" and "prawns"
 };
 const nameMatchesMember = (slug: string, productName: string) => {
-  const keywords = MEAT_NAME_KEYWORDS[slug] || [];
+  const keywords =
+    MEAT_NAME_KEYWORDS[slug] || MEAT_KEYWORDS.filter((k) => slug.includes(k));
   const name = String(productName || "").toLowerCase();
   return keywords.some((k) => name.includes(k));
 };
@@ -121,13 +126,15 @@ export default function CategoryPage() {
   // The Meat page is a menu of its member categories, ordered by the
   // priorities set for them in Admin → Categories.
   const isMeat = categorySlug === MEAT_SLUG;
-  const meatMemberOrder = [...MEAT_MEMBER_SLUGS].sort((a, b) => {
-    const pa =
-      categoryRows.find((c) => c.slug === a)?.priority ?? Number.MAX_SAFE_INTEGER;
-    const pb =
-      categoryRows.find((c) => c.slug === b)?.priority ?? Number.MAX_SAFE_INTEGER;
-    return pa - pb;
-  });
+  const meatMemberOrder = (() => {
+    // Every member category that exists gets a card — including variants
+    // like country-chicken — ordered by their Admin → Categories priority.
+    const present = categoryRows.map((c) => c.slug).filter(isMeatMember);
+    const slugs = present.length ? present : [...MEAT_MEMBER_SLUGS];
+    const priorityOf = (slug: string) =>
+      categoryRows.find((c) => c.slug === slug)?.priority ?? Number.MAX_SAFE_INTEGER;
+    return slugs.sort((a, b) => priorityOf(a) - priorityOf(b));
+  })();
 
   const { data: publicSubcategories = [] } = useQuery<PublicSubcategory[]>({
     queryKey: ["subcategories", "public", categorySlug],

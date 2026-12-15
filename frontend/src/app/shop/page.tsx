@@ -53,7 +53,11 @@ function prettifySlug(slug: string): string {
 // Keep in sync with the same block in app/shop/[category]/page.tsx.
 const MEAT_SLUG = "meat";
 const MEAT_MEMBER_SLUGS = ["mutton", "chicken", "fish", "prawns"];
-const isMeatMember = (slug: string) => MEAT_MEMBER_SLUGS.includes(slug);
+const MEAT_KEYWORDS = ["mutton", "chicken", "fish", "prawn"];
+// A category is a member when its slug IS a meat word or CONTAINS one —
+// "country-chicken" is chicken-family and belongs under Meat too.
+const isMeatMember = (slug: string) =>
+  MEAT_MEMBER_SLUGS.includes(slug) || MEAT_KEYWORDS.some((k) => slug.includes(k));
 const MEAT_NAME_KEYWORDS: Record<string, string[]> = {
   mutton: ["mutton"],
   chicken: ["chicken"],
@@ -61,7 +65,8 @@ const MEAT_NAME_KEYWORDS: Record<string, string[]> = {
   prawns: ["prawn"], // substring matches both "prawn" and "prawns"
 };
 const nameMatchesMember = (slug: string, productName: string) => {
-  const keywords = MEAT_NAME_KEYWORDS[slug] || [];
+  const keywords =
+    MEAT_NAME_KEYWORDS[slug] || MEAT_KEYWORDS.filter((k) => slug.includes(k));
   const name = String(productName || "").toLowerCase();
   return keywords.some((k) => name.includes(k));
 };
