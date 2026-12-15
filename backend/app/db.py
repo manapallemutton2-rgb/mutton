@@ -26,9 +26,26 @@ from .config import database_url
 _pool: asyncpg.Pool | None = None
 
 
+def _encode_numeric(value: Any) -> str:
+    """Text-format encoder for ``numeric``.
+
+    ``set_type_codec`` defaults to the ``text`` format, so the encoder has to
+    hand back a ``str`` — that is what asyncpg puts on the wire. Passing
+    ``encoder=float`` looked equivalent but returned a float, and every INSERT
+    carrying a numeric column died with ``expected str, got float``. Reads were
+    unaffected, which is why prices came back fine while placing an order 500'd.
+
+    Floats go through ``format(v, "f")`` because ``str(1e21)`` is ``1e+21``
+    and PostgreSQL's numeric parser rejects scientific notation.
+    """
+    if isinstance(value, float):
+        return format(value, "f")
+    return str(value)
+
+
 async def _init_connection(conn: asyncpg.Connection) -> None:
     await conn.set_type_codec(
-        "numeric", encoder=float, decoder=float, schema="pg_catalog"
+        "numeric", encoder=_encode_numeric, decoder=float, schema="pg_catalog"
     )
     await conn.set_type_codec(
         "uuid", encoder=str, decoder=str, schema="pg_catalog"
