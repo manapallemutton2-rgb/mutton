@@ -223,6 +223,9 @@ export interface ReceiptData {
   items: ReceiptItem[];
   total: number;
   date?: string;
+  // Cash-on-delivery orders print a boxed COLLECT line so the delivery
+  // boy sees COD + the amount to take without reading the items.
+  collectCash?: boolean;
 }
 
 export async function printMultipleReceipts(receipts: ReceiptData[]): Promise<boolean> {
@@ -268,6 +271,12 @@ export async function printReceipt(receipt: ReceiptData): Promise<boolean> {
   lines.push(receipt.customerName + "  " + receipt.orderNumber);
   lines.push("Flat: " + (receipt.flatNo || "-") + " | " + receipt.phone);
   lines.push(receipt.communityName + " / " + receipt.blockName);
+  if (receipt.collectCash) {
+    hrD();
+    lines.push(centerText("CASH ON DELIVERY", W));
+    lines.push(centerText("COLLECT Rs." + Math.round(Number(receipt.total)), W));
+    hrD();
+  }
   if (receipt.packingNote) {
     lines.push("Note: " + receipt.packingNote);
   }

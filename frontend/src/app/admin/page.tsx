@@ -1913,6 +1913,7 @@ function OrdersTab() {
           quantity: it.quantity,
         })),
         total: order.total,
+        collectCash: !isPaidOnline(order),
         date: new Date(order.created_at).toLocaleString(),
       };
       const ok = await btPrintReceipt(receipt);
@@ -1941,6 +1942,7 @@ function OrdersTab() {
             quantity: it.quantity,
           })),
           total: o.total,
+          collectCash: !isPaidOnline(o),
           date: new Date(o.created_at).toLocaleString(),
         };
       });
@@ -2822,7 +2824,10 @@ function PrintSheet({
                           </tbody>
                         </table>
                         <div className="mt-0.5 flex justify-between border-t-2 border-black pt-0.5 font-bold text-xs">
-                          <span>Total</span>
+                          <span>
+                            Total
+                            {section.heading === "CASH ON DELIVERY" ? " (COD — collect)" : ""}
+                          </span>
                           <span>INR {Math.round(Number(o.total))}</span>
                         </div>
                       </div>
@@ -2957,6 +2962,23 @@ function ThermalSheet({
                     <div style={{ fontSize: 11, marginBottom: "1mm" }}>
                       {o.community_name} / Block {o.block_name}
                     </div>
+                    {!isPaidOnline(o) && (
+                      <div
+                        style={{
+                          border: "2px solid #000",
+                          padding: "1.5mm 2mm",
+                          marginBottom: "1mm",
+                          textAlign: "center",
+                        }}
+                      >
+                        <div style={{ fontSize: 14, fontWeight: 800, letterSpacing: 1 }}>
+                          CASH ON DELIVERY
+                        </div>
+                        <div style={{ fontSize: 13, fontWeight: 800 }}>
+                          COLLECT: INR {Math.round(Number(o.total))}
+                        </div>
+                      </div>
+                    )}
                     {o.packing_note && (
                       <div
                         style={{
