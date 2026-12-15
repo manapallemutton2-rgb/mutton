@@ -4,11 +4,14 @@ import { useNavigate } from "@/lib/router";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getPhone, getRole } from "@/lib/session";
-import { getProducts, getCategories, recordSiteVisitor } from "@/lib/api";
+import { getProducts, getCategories, getBestSellers, recordSiteVisitor } from "@/lib/api";
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
 import { PosterPopup } from "@/components/PosterPopup";
 import { PosterSection } from "@/components/PosterSection";
+import { BestSellersPopup } from "@/components/BestSellersPopup";
+import { ProductCard } from "@/components/ProductCard";
+import { useSettings } from "@/lib/use-settings";
 import { usePageTitle } from "@/lib/use-page-title";
 
 type Product = {
@@ -88,6 +91,14 @@ export default function ShopPage() {
   const navigate = useNavigate();
   usePageTitle("Shop - Manapalle Products");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [cartTick, setCartTick] = useState(0);
+
+  // Re-render best-seller cards (in-cart badges) whenever the cart changes.
+  useEffect(() => {
+    const handler = () => setCartTick((t) => t + 1);
+    window.addEventListener("cart-updated", handler);
+    return () => window.removeEventListener("cart-updated", handler);
+  }, []);
   const [activeDot, setActiveDot] = useState(0);
 
   useEffect(() => {
@@ -156,6 +167,14 @@ export default function ShopPage() {
   // four member ranges never become unreachable from the home screen; its
   // position then falls back to the earliest member's priority until the
   // row lands and Admin → Categories takes over.
+  const { data: settings = {} } = useSettings();
+  const ordersOpen = settings.orders_open !== "false";
+  const { data: bestSellers = [] } = useQuery({
+    queryKey: ["products", "best"],
+    queryFn: () => getBestSellers(),
+    staleTime: 60_000,
+  });
+
   const allSlugs = Array.from(
     new Set([
       ...publicCategories.map((category) => category.slug),
@@ -211,6 +230,7 @@ export default function ShopPage() {
   return (
     <div className="min-h-screen bg-background">
       <PosterPopup />
+      <BestSellersPopup />
       <AppHeader title="Shop" />
       <main className="mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-6">
         <OrdersClosedBanner />
@@ -510,6 +530,25 @@ export default function ShopPage() {
             </>
           )}
         </div>
+        {bestSellers.length > 0 && (
+          <section className="mt-8">
+            <h2 className="mb-3 text-lg font-bold text-foreground sm:text-xl">
+              Best Sellers
+            </h2>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {bestSellers.map((p) => (
+                <ProductCard
+                  key={p.id}
+                  product={p}
+                  categorySlug={p.category}
+                  ordersOpen={ordersOpen}
+                  onOrdersClosed={() => {}}
+                  cartTick={cartTick}
+                />
+              ))}
+            </div>
+          </section>
+        )}
         <section className="mx-auto mt-6 max-w-4xl">
           <PosterSection />
         </section>

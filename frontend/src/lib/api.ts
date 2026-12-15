@@ -127,6 +127,15 @@ export function getProducts() {
   return get<ProductRow[]>("/api/products");
 }
 
+export type BestSellerProduct = ProductRow & {
+  revenue: number;
+  sold_quantity: number;
+};
+
+export function getBestSellers() {
+  return get<BestSellerProduct[]>("/api/products/best-sellers?limit=3");
+}
+
 export function getCategories() {
   return get<CategoryRow[]>("/api/categories");
 }

@@ -51,6 +51,32 @@ async def get_products() -> list[dict]:
     )
 
 
+@router.get("/products/best-sellers")
+async def get_best_sellers(limit: int = 3) -> list[dict]:
+    """Top products by lifetime revenue (cancelled orders excluded).
+
+    Powers the shop's Best Sellers section and opening popup. Aggregates
+    only — no customer data leaves this endpoint.
+    """
+    capped = max(1, min(int(limit or 3), 10))
+    return await db.fetch(
+        """
+        SELECT p.id, p.name, p.unit, p.price, p.image_url, p.active, p.stock,
+               p.category, p.subcategory, p.priority, p.description, p.created_at,
+               COALESCE(SUM(oi.quantity * oi.price), 0) AS revenue,
+               COALESCE(SUM(oi.quantity), 0) AS sold_quantity
+          FROM products p
+          JOIN orders o ON o.fulfillment_status <> 'cancelled'
+          JOIN order_items oi ON oi.order_id = o.id AND oi.product_id = p.id
+         WHERE p.active = TRUE
+         GROUP BY p.id
+         ORDER BY revenue DESC, p.name ASC
+         LIMIT $1
+        """,
+        capped,
+    )
+
+
 @router.get("/categories")
 async def get_categories() -> list[dict]:
     return await db.fetch(

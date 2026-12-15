@@ -328,6 +328,15 @@ def main() -> int:
             f"{res.status_code} buyer={buyer} nonbuyer={nonbuyer}",
         )
 
+        res = client.get("/api/products/best-sellers?limit=3")
+        best = res.json() if res.status_code == 200 else []
+        best_ids = {str(r.get("id")) for r in best}
+        check(
+            "best-sellers ranks the ordered product (public, no auth)",
+            res.status_code == 200 and product_id in best_ids,
+            f"{res.status_code} ids={best_ids}",
+        )
+
     passed = sum(1 for ok, _, _ in results if ok)
     for ok, label, detail in results:
         print(f"{'PASS' if ok else 'FAIL'}  {label}" + (f"  [{detail}]" if not ok and detail else ""))
