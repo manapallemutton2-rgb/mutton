@@ -327,6 +327,14 @@ function StatsTab() {
     staleTime: 60_000,
   });
 
+  // Same query key as the Customers tab, so this card and that tab read
+  // the identical cached result — the two numbers cannot disagree.
+  const { data: nonBuyers } = useQuery({
+    queryKey: ["admin", "non_buyers"],
+    queryFn: () => adminNonBuyers(),
+    staleTime: 60_000,
+  });
+
   if (loadingOrders || loadingItems || loadingProducts)
     return (
       <div className="space-y-3">
@@ -596,11 +604,14 @@ function StatsTab() {
         </div>
         <div className="rounded-xl border bg-primary/10 p-4 ring-2 ring-primary sm:p-6">
           <div className="flex items-center gap-2 text-sm font-semibold text-primary sm:text-base">
-            <Users className="h-5 w-5 shrink-0" /> Visits Without Order
+            <Users className="h-5 w-5 shrink-0" /> Logged In, Never Ordered
           </div>
           <div className="mt-2 text-3xl font-extrabold text-primary sm:text-4xl">
-            {Math.max(0, siteVisitCount - uniqueCustomers)}
+            {nonBuyers?.without_orders ?? "…"}
           </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Exact count from login records — same as the Customers tab
+          </p>
         </div>
         <div className="rounded-xl border bg-card p-4 sm:p-6">
           <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
