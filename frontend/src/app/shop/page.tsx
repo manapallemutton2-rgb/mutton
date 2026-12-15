@@ -43,16 +43,30 @@ function prettifySlug(slug: string): string {
     .join(" ");
 }
 
-// "Meat" groups the meat/seafood categories. Their rows stay in the database
-// (names, priorities and subcategories are still edited per category in
-// Admin → Categories, and products keep their real category), but the shop
-// home shows ONE Meat card instead of four, and the Meat page lists every
-// member's products under its own heading. A product added under any member
-// category therefore appears under Meat automatically — nothing to tag.
+// "Meat" is a parent category over meat/seafood. The member categories stay
+// real categories (their rows, priorities and subcategories are still edited
+// per category in Admin → Categories, and products keep their real
+// category), but the shop home shows ONE Meat card instead of four member
+// cards, and the Meat page shows the four members as tappable cards.
+// Membership is by category OR by name: a product tagged elsewhere whose
+// name contains chicken/mutton/fish/prawn still belongs to that member.
 // Keep in sync with the same block in app/shop/[category]/page.tsx.
 const MEAT_SLUG = "meat";
 const MEAT_MEMBER_SLUGS = ["mutton", "chicken", "fish", "prawns"];
 const isMeatMember = (slug: string) => MEAT_MEMBER_SLUGS.includes(slug);
+const MEAT_NAME_KEYWORDS: Record<string, string[]> = {
+  mutton: ["mutton"],
+  chicken: ["chicken"],
+  fish: ["fish"],
+  prawns: ["prawn"], // substring matches both "prawn" and "prawns"
+};
+const nameMatchesMember = (slug: string, productName: string) => {
+  const keywords = MEAT_NAME_KEYWORDS[slug] || [];
+  const name = String(productName || "").toLowerCase();
+  return keywords.some((k) => name.includes(k));
+};
+const isMeatProduct = (p: { category: string; name: string }) =>
+  isMeatMember(p.category) || MEAT_MEMBER_SLUGS.some((s) => nameMatchesMember(s, p.name));
 
 function sortProductsByPriority<T extends { priority?: number | null; name: string }>(
   list: T[],
@@ -135,7 +149,9 @@ export default function ShopPage() {
     .map((s) => String(s || "").toLowerCase())
     .filter(Boolean);
   const visibleSlugs = allSlugs.filter((slug) => !isMeatMember(slug));
-  if (allSlugs.some(isMeatMember) && !visibleSlugs.includes(MEAT_SLUG)) {
+  const hasMeatProducts =
+    allSlugs.some(isMeatMember) || products.some((p) => isMeatProduct(p));
+  if (hasMeatProducts && !visibleSlugs.includes(MEAT_SLUG)) {
     visibleSlugs.push(MEAT_SLUG);
   }
   const priorityOf = (slug: string): number => {
@@ -158,7 +174,7 @@ export default function ShopPage() {
     (acc, cat) => {
       acc[cat] =
         cat === MEAT_SLUG
-          ? products.filter((p) => isMeatMember(p.category) || p.category === MEAT_SLUG).length
+          ? products.filter((p) => isMeatProduct(p)).length
           : products.filter((p) => p.category === cat).length;
       return acc;
     },

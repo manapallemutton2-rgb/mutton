@@ -66,14 +66,29 @@ function prettifySlug(slug: string): string {
     .join(" ");
 }
 
-// "Meat" groups the meat/seafood categories. Products keep their real
-// category (and subcategory); this page simply collects every member's
-// products and heads each run with the member's name, in the order the
-// member priorities in Admin → Categories dictate. Keep in sync with the
-// same block in app/shop/page.tsx.
+// "Meat" is a parent category over meat/seafood. The member categories stay
+// real categories (products keep their real category and subcategory); the
+// Meat page shows the four members as tappable cards, ordered by the member
+// priorities in Admin → Categories, and each card opens the member's normal
+// page below. Membership is by category OR by name: a product tagged
+// elsewhere whose name contains chicken/mutton/fish/prawn still belongs to
+// that member. Keep in sync with the same block in app/shop/page.tsx.
 const MEAT_SLUG = "meat";
 const MEAT_MEMBER_SLUGS = ["mutton", "chicken", "fish", "prawns"];
 const isMeatMember = (slug: string) => MEAT_MEMBER_SLUGS.includes(slug);
+const MEAT_NAME_KEYWORDS: Record<string, string[]> = {
+  mutton: ["mutton"],
+  chicken: ["chicken"],
+  fish: ["fish"],
+  prawns: ["prawn"], // substring matches both "prawn" and "prawns"
+};
+const nameMatchesMember = (slug: string, productName: string) => {
+  const keywords = MEAT_NAME_KEYWORDS[slug] || [];
+  const name = String(productName || "").toLowerCase();
+  return keywords.some((k) => name.includes(k));
+};
+const isMeatProduct = (p: { category: string; name: string }) =>
+  isMeatMember(p.category) || MEAT_MEMBER_SLUGS.some((s) => nameMatchesMember(s, p.name));
 
 export default function CategoryPage() {
   const { category } = useParams<{ category: string }>();
@@ -103,7 +118,7 @@ export default function CategoryPage() {
     image: publicCategory?.image_url || fallbackMeta.image,
   };
 
-  // On the Meat page the member categories act as sections, ordered by the
+  // The Meat page is a menu of its member categories, ordered by the
   // priorities set for them in Admin → Categories.
   const isMeat = categorySlug === MEAT_SLUG;
   const meatMemberOrder = [...MEAT_MEMBER_SLUGS].sort((a, b) => {
@@ -113,12 +128,6 @@ export default function CategoryPage() {
       categoryRows.find((c) => c.slug === b)?.priority ?? Number.MAX_SAFE_INTEGER;
     return pa - pb;
   });
-  const memberIndex = (slug: string) => {
-    const idx = meatMemberOrder.indexOf(slug);
-    return idx === -1 ? meatMemberOrder.length : idx;
-  };
-  const memberLabel = (slug: string) =>
-    categoryRows.find((c) => c.slug === slug)?.name || prettifySlug(slug);
 
   const { data: publicSubcategories = [] } = useQuery<PublicSubcategory[]>({
     queryKey: ["subcategories", "public", categorySlug],
@@ -126,12 +135,7 @@ export default function CategoryPage() {
       try {
         const rows = await getSubcategories();
         return rows
-          .filter((item) => {
-            const owner = String(item.category_slug || "").toLowerCase();
-            // Meat has no subcategories of its own — borrow its members' so
-            // the section sub-headings still show real names.
-            return isMeat ? isMeatMember(owner) : owner === categorySlug;
-          })
+          .filter((item) => String(item.category_slug || "").toLowerCase() === categorySlug)
           .sort(
             (a, b) =>
               (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
@@ -210,19 +214,15 @@ export default function CategoryPage() {
   const filtered = products
     .filter((p) => {
       const slug = String(p.category || "").toLowerCase();
-      const matchesCategory = isMeat
-        ? isMeatMember(slug) || slug === MEAT_SLUG
+      // Member pages also pick up products tagged elsewhere whose name
+      // contains the category word (e.g. "Chicken Curry Cut" under Others).
+      const matchesCategory = isMeatMember(categorySlug)
+        ? slug === categorySlug || nameMatchesMember(categorySlug, p.name)
         : slug === categorySlug;
       const matchesSearch = p.name.toLowerCase().includes(search.toLowerCase());
       return matchesCategory && matchesSearch;
     })
     .sort((a, b) => {
-      if (isMeat) {
-        const byMember =
-          memberIndex(String(a.category || "").toLowerCase()) -
-          memberIndex(String(b.category || "").toLowerCase());
-        if (byMember !== 0) return byMember;
-      }
       const pa = a.priority ?? 9999;
       const pb = b.priority ?? 9999;
       if (pa !== pb) return pa - pb;
@@ -249,6 +249,129 @@ export default function CategoryPage() {
   };
 
   const hasSizes = (p: Product) => p.unit === "kg";
+
+  // Meat is a menu, not a product list: four member cards, each opening the
+  // member's normal category page (where name-matched products also show).
+  if (isMeat) {
+    const memberCards = meatMemberOrder.map((slug) => {
+      const row = categoryRows.find((c) => c.slug === slug);
+      return {
+        slug,
+        name: row?.name || prettifySlug(slug),
+        image: row?.image_url || undefined,
+        count: products.filter(
+          (p) => p.category === slug || nameMatchesMember(slug, p.name),
+        ).length,
+      };
+    });
+    const meatTotal = products.filter((p) => isMeatProduct(p)).length;
+    return (
+      <div className="min-h-screen bg-background">
+        <AppHeader title={catMeta.label} />
+        <main className="mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-6">
+          <OrdersClosedBanner />
+          <div className="mb-5 flex items-center gap-3">
+            <button
+              onClick={() => navigate({ to: "/shop" })}
+              className="flex items-center justify-center rounded-xl border bg-card p-3 shadow-sm transition active:scale-95"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+            <div className="flex items-center gap-2">
+              <div
+                className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg"
+                style={{ backgroundColor: catMeta.bg }}
+              >
+                {catMeta.image ? (
+                  <img src={catMeta.image} alt={catMeta.label} className="h-full w-full object-cover" />
+                ) : (
+                  <span
+                    className="text-sm font-bold text-white"
+                    style={{
+                      backgroundColor: catMeta.color,
+                      width: "100%",
+                      height: "100%",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    {catMeta.label.charAt(0)}
+                  </span>
+                )}
+              </div>
+              <h1 className="text-xl font-bold" style={{ color: catMeta.color }}>
+                {catMeta.label}
+              </h1>
+              <span className="text-sm text-muted-foreground">({meatTotal})</span>
+            </div>
+          </div>
+          {loadError ? (
+            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              Failed to load products: {(loadError as Error).message}
+            </div>
+          ) : isLoading ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-52 animate-pulse rounded-2xl bg-muted sm:h-56" />
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+              {memberCards.map((card) => (
+                <button
+                  key={card.slug}
+                  onClick={() =>
+                    navigate({ to: "/shop/$category", params: { category: card.slug } })
+                  }
+                  className="group flex flex-col overflow-hidden rounded-2xl border bg-card shadow-sm transition hover:shadow-lg active:scale-[0.97]"
+                >
+                  <div className="relative flex h-40 w-full items-center justify-center overflow-hidden bg-white sm:h-44">
+                    {card.image ? (
+                      <img
+                        src={card.image}
+                        alt={card.name}
+                        className="max-h-full max-w-full object-contain p-1"
+                      />
+                    ) : (
+                      <div
+                        className="flex h-full w-full items-center justify-center"
+                        style={{ backgroundColor: catMeta.bg }}
+                      >
+                        <span
+                          className="text-6xl font-extrabold sm:text-7xl"
+                          style={{ color: catMeta.color }}
+                        >
+                          {card.name.charAt(0)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="w-full px-3 py-3 text-center">
+                    <div
+                      className="text-base font-bold sm:text-lg"
+                      style={{ color: catMeta.color }}
+                    >
+                      {card.name}
+                    </div>
+                    <div className="mt-0.5 text-xs font-semibold text-muted-foreground">
+                      {card.count === 0 ? (
+                        <span className="text-primary">Coming Soon</span>
+                      ) : (
+                        <>
+                          {card.count} {card.count === 1 ? "item" : "items"}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -469,26 +592,12 @@ export default function CategoryPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
             {filtered.map((p, idx) => (
               <div key={p.id} className="contents">
-                {isMeat &&
-                  (idx === 0 || filtered[idx - 1]?.category !== p.category) && (
-                    <h2 className="col-span-full mt-3 border-b pb-2 text-lg font-bold text-primary first:mt-0">
-                      {memberLabel(String(p.category || "").toLowerCase())}
-                    </h2>
-                  )}
                 {p.subcategory &&
-                  (idx === 0 ||
-                    filtered[idx - 1]?.subcategory !== p.subcategory ||
-                    (isMeat && filtered[idx - 1]?.category !== p.category)) && (
-                    <h3
-                      className={
-                        isMeat
-                          ? "col-span-full mt-2 text-base font-bold text-foreground/80"
-                          : "col-span-full mt-3 border-b pb-2 text-lg font-bold text-primary first:mt-0"
-                      }
-                    >
+                  (idx === 0 || filtered[idx - 1]?.subcategory !== p.subcategory) && (
+                    <h2 className="col-span-full mt-3 border-b pb-2 text-lg font-bold text-primary first:mt-0">
                       {publicSubcategories.find((item) => item.slug === p.subcategory)?.name ||
                         p.subcategory}
-                    </h3>
+                    </h2>
                   )}
                 <div className={`animate-slide-up stagger-${Math.min(idx + 1, 6)}`}>
                   <ProductCard
