@@ -316,10 +316,24 @@ export function adminListOrders({ limit }: { limit?: number } = {}) {
   return get<AdminOrderRow[]>(`/api/admin/orders?limit=${capped}`);
 }
 
-export function adminListOrderItems({ orderIds }: { orderIds: string[] }) {
-  if (orderIds.length === 0) return Promise.resolve([] as AdminOrderItemRow[]);
-  const csv = orderIds.slice(0, MAX_ADMIN_ORDERS).map(encodeURIComponent).join(",");
-  return get<AdminOrderItemRow[]>(`/api/admin/order-items?order_ids=${csv}`);
+// One comma-separated UUID is 37 bytes, so a few hundred of them in the query
+// string sails past nginx's 8 kB request line and comes back as 414
+// (Request-URI Too Large). Batch the ids and join the answers instead; 100 per
+// batch is ~3.7 kB of URL, comfortably inside the limit at any order count.
+const ORDER_ITEM_BATCH = 100;
+
+export async function adminListOrderItems({ orderIds }: { orderIds: string[] }) {
+  if (orderIds.length === 0) return [] as AdminOrderItemRow[];
+  const capped = orderIds.slice(0, MAX_ADMIN_ORDERS);
+  const batches: Promise<AdminOrderItemRow[]>[] = [];
+  for (let i = 0; i < capped.length; i += ORDER_ITEM_BATCH) {
+    const csv = capped
+      .slice(i, i + ORDER_ITEM_BATCH)
+      .map((id) => encodeURIComponent(id))
+      .join(",");
+    batches.push(get<AdminOrderItemRow[]>(`/api/admin/order-items?order_ids=${csv}`));
+  }
+  return (await Promise.all(batches)).flat();
 }
 
 export function adminListProducts() {

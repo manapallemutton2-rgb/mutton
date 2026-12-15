@@ -2032,6 +2032,23 @@ function OrdersTab() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  // Hooks must run on every render in the same order, so the calendar tallies
+  // sit ABOVE the loading skeleton below. React counts hooks per render: an
+  // early return that skips them makes the next render report "Rendered fewer
+  // hooks than expected" (#310) and blow up the whole tab.
+  //
+  // The tallies cover EVERY date, not just the selected one — that is the point
+  // of printing them: an empty day has to look empty before it is clicked. The
+  // community dialog gets its own tally so its calendar shows which days *this*
+  // community had orders.
+  const orderCounts = useMemo(() => countOrdersByDay(allOrders), [allOrders]);
+  const communityCounts = useMemo(() => {
+    const community = communities.find((c) => c.id === selected);
+    return community
+      ? countOrdersByDay(allOrders.filter((o) => o.community_name === community.name))
+      : EMPTY_COUNTS;
+  }, [allOrders, communities, selected]);
+
   if (isLoading)
     return (
       <div className="space-y-3">
@@ -2071,19 +2088,6 @@ function OrdersTab() {
     paymentFilter === "all"
       ? `No orders for ${formatDDMMYYYY(selectedDate)}`
       : `No ${paymentFilter === "online" ? "online-paid" : "cash-on-delivery"} orders for ${formatDDMMYYYY(selectedDate)}`;
-
-  // The calendar tallies cover EVERY date, not just the selected one — that is
-  // the point of printing them: an empty day has to look empty before it is
-  // clicked. The community dialog gets its own tally so its calendar shows
-  // which days *this* community had orders.
-  const orderCounts = useMemo(() => countOrdersByDay(allOrders), [allOrders]);
-  const communityCounts = useMemo(
-    () =>
-      selectedCommunity
-        ? countOrdersByDay(allOrders.filter((o) => o.community_name === selectedCommunity.name))
-        : EMPTY_COUNTS,
-    [allOrders, selectedCommunity],
-  );
 
   const totalPages = Math.ceil(visibleOrders.length / ORDERS_PER_PAGE);
   const currentPage = Math.min(page, Math.max(0, totalPages - 1));
