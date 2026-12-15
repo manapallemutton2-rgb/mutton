@@ -1643,8 +1643,21 @@ function ItemSalesTab() {
 /* ---------------- Orders ---------------- */
 type PrintMode = "a4" | "thermal";
 type PrintScope =
-  | { kind: "community"; communityName: string; date: string }
-  | { kind: "block"; communityName: string; blockName: string; date: string }
+  | {
+      kind: "community";
+      communityName: string;
+      date: string;
+      // Set when the press came from inside one payment pile: the sheet
+      // then prints ONLY that pile, not both sections.
+      payment?: "online" | "cash";
+    }
+  | {
+      kind: "block";
+      communityName: string;
+      blockName: string;
+      date: string;
+      payment?: "online" | "cash";
+    }
   | { kind: "order"; orderNumber: string }
   | null;
 
@@ -2118,6 +2131,15 @@ function OrdersTab() {
     printTitle = "Single Order";
   }
 
+  // A press from inside one pile (Online paid / Cash on delivery) prints
+  // only that pile. Without it the sheets split and print both sections,
+  // which is what the buttons above the piles are for.
+  if (printScope && printScope.kind !== "order" && printScope.payment) {
+    const online = printScope.payment === "online";
+    printOrders = printOrders.filter((o) => (online ? isPaidOnline(o) : !isPaidOnline(o)));
+    printTitle += online ? " · Online paid" : " · Cash on delivery";
+  }
+
   return (
     <div>
       {/* New Order Alert Banner */}
@@ -2258,22 +2280,63 @@ function OrdersTab() {
             {/* Two piles, clearly headed: money already taken online, and
                 money still to collect at the door. A pile with nothing in it
                 is dropped rather than shown as a heading over nothing. */}
-            {[
-              { key: "online", label: "Online paid", rows: onlineCommunityOrders },
-              { key: "cash", label: "Cash on delivery", rows: cashCommunityOrders },
-            ]
+            {(
+              [
+                { key: "online", label: "Online paid", rows: onlineCommunityOrders },
+                { key: "cash", label: "Cash on delivery", rows: cashCommunityOrders },
+              ] as { key: "online" | "cash"; label: string; rows: Order[] }[]
+            )
               .filter((group) => group.rows.length > 0)
               .map((group) => (
                 <div key={group.key} className="mb-4">
                   <div
-                    className={`mb-2 rounded-md px-3 py-1.5 text-xs font-bold ${
+                    className={`mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md px-3 py-1.5 text-xs font-bold ${
                       group.key === "online"
                         ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300"
                         : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
                     }`}
                   >
-                    {group.label} &middot; {group.rows.length} order
-                    {group.rows.length !== 1 ? "s" : ""} &middot; INR {sumOf(group.rows)}
+                    <span>
+                      {group.label} &middot; {group.rows.length} order
+                      {group.rows.length !== 1 ? "s" : ""} &middot; INR {sumOf(group.rows)}
+                    </span>
+                    {/* Printing from inside this pile prints THIS pile only. */}
+                    <span className="flex gap-1">
+                      <button
+                        onClick={() =>
+                          doPrint("a4", {
+                            kind: "community",
+                            communityName: selectedCommunity.name,
+                            date: selectedDate,
+                            payment: group.key,
+                          })
+                        }
+                        className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground"
+                      >
+                        A4
+                      </button>
+                      <button
+                        onClick={() =>
+                          doPrint("thermal", {
+                            kind: "community",
+                            communityName: selectedCommunity.name,
+                            date: selectedDate,
+                            payment: group.key,
+                          })
+                        }
+                        className="rounded bg-secondary px-2 py-1 text-xs text-foreground"
+                      >
+                        Thermal
+                      </button>
+                      {isPrinterConnected() && (
+                        <button
+                          onClick={() => doBtPrintBatch(group.rows)}
+                          className="rounded bg-green-700 px-2 py-1 text-xs text-white"
+                        >
+                          BT
+                        </button>
+                      )}
+                    </span>
                   </div>
                   <div className="grid gap-2 grid-cols-1 sm:grid-cols-2">
                     {Array.from(new Set(group.rows.map((o) => o.block_name)))
@@ -2297,6 +2360,7 @@ function OrdersTab() {
                                     communityName: selectedCommunity.name,
                                     blockName,
                                     date: selectedDate,
+                                    payment: group.key,
                                   })
                                 }
                                 className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground"
@@ -2310,6 +2374,7 @@ function OrdersTab() {
                                     communityName: selectedCommunity.name,
                                     blockName,
                                     date: selectedDate,
+                                    payment: group.key,
                                   })
                                 }
                                 className="rounded bg-secondary px-2 py-1 text-xs"
