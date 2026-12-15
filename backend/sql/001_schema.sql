@@ -122,6 +122,18 @@ CREATE TABLE IF NOT EXISTS site_visitors (
   last_seen TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- ------------------------------------------------------------- customer_logins
+-- One row per mobile number that has signed in (the login form asks for
+-- name + mobile). Powers the admin Customers tab: logins whose number
+-- appears on no order are follow-up leads. Existing databases get the
+-- table plus backfill from orders/pending_orders via 004.
+CREATE TABLE IF NOT EXISTS customer_logins (
+  phone TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  first_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- ------------------------------------------------------------- pending_orders
 -- Pre-payment staging. Checkout attempts are saved HERE before the customer
 -- pays, NOT in orders. This table deliberately has no order_number: failed or

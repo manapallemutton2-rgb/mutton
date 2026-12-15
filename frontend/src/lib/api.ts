@@ -340,6 +340,36 @@ export function adminListProducts() {
   return get<AdminProductRow[]>("/api/admin/products");
 }
 
+export type AdminDailyStats = {
+  date: string;
+  new_visitors: number;
+  orders: number;
+  customers: number;
+  visits_without_orders: number;
+};
+
+export function adminDailyStats(date: string) {
+  return get<AdminDailyStats>(`/api/admin/daily-stats?date=${encodeURIComponent(date)}`);
+}
+
+export type AdminNonBuyerRow = {
+  phone: string;
+  name: string;
+  first_seen: string;
+  last_seen: string;
+};
+
+export type AdminNonBuyers = {
+  total_logins: number;
+  with_orders: number;
+  without_orders: number;
+  rows: AdminNonBuyerRow[];
+};
+
+export function adminNonBuyers() {
+  return get<AdminNonBuyers>("/api/admin/non-buyers?limit=2000");
+}
+
 export type AdminOrderRow = {
   id: string;
   order_number: string;

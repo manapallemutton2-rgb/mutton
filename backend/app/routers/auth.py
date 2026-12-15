@@ -24,13 +24,16 @@ README.
 
 from __future__ import annotations
 
+import logging
 import re
 
 from fastapi import APIRouter, Request
 
-from .. import ratelimit
+from .. import db, ratelimit
 from ..auth import CUSTOMER, CUSTOMER_TTL_SECONDS, issue_token
 from ..ratelimit import client_key
+
+log = logging.getLogger("auth")
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -105,6 +108,23 @@ async def customer_login(payload: dict, request: Request) -> dict:
         raise RuntimeError(
             "Too many different numbers from this device. Please try again later."
         )
+
+    # Record the login for the admin Customers tab (people who signed in
+    # but never ordered, with name + mobile). Analytics only: a failure
+    # here must never block a sign-in, so it is logged and swallowed.
+    try:
+        await db.execute(
+            """
+            INSERT INTO customer_logins (phone, name, first_seen, last_seen)
+            VALUES ($1, $2, now(), now())
+            ON CONFLICT (phone) DO UPDATE
+               SET name = EXCLUDED.name, last_seen = now()
+            """,
+            phone,
+            name.strip()[:80],
+        )
+    except Exception:
+        log.exception("recording customer login failed")
 
     return {
         "token": issue_token(CUSTOMER, phone, CUSTOMER_TTL_SECONDS),

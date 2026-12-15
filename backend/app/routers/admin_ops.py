@@ -19,6 +19,7 @@ import base64
 import logging
 import re
 import secrets
+from datetime import datetime as _datetime
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,8 @@ MIME_EXTENSION = {
 _UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 # ------------------------------------------------------------------ helpers
@@ -835,6 +838,95 @@ async def admin_list_order_items(order_ids: str = "") -> list[dict]:
         """,
         ids,
     )
+
+
+@router.get("/daily-stats")
+async def admin_daily_stats(date: str = "") -> dict:
+    """One day's visits / orders for the Stats tab date picker.
+
+    Visits are NEW unique visitors whose first visit fell on that day —
+    site_visitors keeps no per-day page-load history, and the anonymous
+    browser id cannot be linked to a phone, so "visits without orders"
+    is new visitors minus distinct customers ordering that day (the
+    same arithmetic as the all-time card, floored at 0). Day boundaries
+    use Asia/Kolkata to match the browser-local days the Orders
+    calendar already groups by.
+    """
+    if not _DATE_RE.match(date or ""):
+        raise RuntimeError("Invalid date")
+    try:
+        _datetime.strptime(date, "%Y-%m-%d")
+    except ValueError:
+        raise RuntimeError("Invalid date") from None
+
+    new_visitors = await db.fetchval(
+        """
+        SELECT COUNT(*) FROM site_visitors
+         WHERE (first_seen AT TIME ZONE 'Asia/Kolkata')::date = $1::date
+        """,
+        date,
+    )
+    row = await db.fetchrow(
+        """
+        SELECT COUNT(*) AS orders, COUNT(DISTINCT phone) AS customers
+          FROM orders
+         WHERE (created_at AT TIME ZONE 'Asia/Kolkata')::date = $1::date
+        """,
+        date,
+    )
+    visitors = int(new_visitors or 0)
+    customers = int(row["customers"]) if row else 0
+    return {
+        "date": date,
+        "new_visitors": visitors,
+        "orders": int(row["orders"]) if row else 0,
+        "customers": customers,
+        "visits_without_orders": max(0, visitors - customers),
+    }
+
+
+@router.get("/non-buyers")
+async def admin_non_buyers(limit: int = 500) -> dict:
+    """People who logged in but have never placed an order (name + mobile).
+
+    Phones are compared on their last 10 digits so formatting variants
+    (+91, spaces, dashes) cannot split one person into buyer +
+    non-buyer. Serves the admin Customers tab; the row list is bounded
+    like every other admin read.
+    """
+    total = await db.fetchval("SELECT COUNT(*) FROM customer_logins")
+    with_orders = await db.fetchval(
+        """
+        SELECT COUNT(*) FROM customer_logins c
+         WHERE EXISTS (
+           SELECT 1 FROM orders o
+            WHERE RIGHT(REGEXP_REPLACE(o.phone, '[^0-9]', '', 'g'), 10)
+                = RIGHT(REGEXP_REPLACE(c.phone, '[^0-9]', '', 'g'), 10)
+         )
+        """
+    )
+    rows = await db.fetch(
+        """
+        SELECT c.phone, c.name, c.first_seen, c.last_seen
+          FROM customer_logins c
+         WHERE NOT EXISTS (
+           SELECT 1 FROM orders o
+            WHERE RIGHT(REGEXP_REPLACE(o.phone, '[^0-9]', '', 'g'), 10)
+                = RIGHT(REGEXP_REPLACE(c.phone, '[^0-9]', '', 'g'), 10)
+         )
+         ORDER BY c.last_seen DESC
+         LIMIT $1
+        """,
+        _bounded_limit(limit),
+    )
+    total_int = int(total or 0)
+    ordered_int = int(with_orders or 0)
+    return {
+        "total_logins": total_int,
+        "with_orders": ordered_int,
+        "without_orders": total_int - ordered_int,
+        "rows": rows,
+    }
 
 
 @router.get("/products")

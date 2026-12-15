@@ -75,6 +75,8 @@ import {
   adminListOrders,
   adminListOrderItems,
   adminListProducts,
+  adminDailyStats,
+  adminNonBuyers,
   getSettings,
   getCategories,
   getSubcategories,
@@ -143,6 +145,7 @@ const ORDERS_PER_PAGE = 50;
 type Tab =
   | "stats"
   | "orders"
+  | "customers"
   | "items"
   | "products"
   | "categories"
@@ -179,6 +182,7 @@ export default function AdminPage() {
               [
                 "stats",
                 "orders",
+                "customers",
                 "items",
                 "products",
                 "categories",
@@ -205,6 +209,7 @@ export default function AdminPage() {
           <div className="mx-auto w-full max-w-6xl px-3 py-4 sm:px-4 sm:py-6">
             {tab === "stats" && <StatsTab />}
             {tab === "orders" && <OrdersTab />}
+            {tab === "customers" && <CustomersTab />}
             {tab === "items" && <ItemSalesTab />}
             {tab === "products" && <ProductsTab />}
             {tab === "categories" && <CategoriesTab />}
@@ -309,6 +314,16 @@ function StatsTab() {
       const res = await getSiteVisitorCount();
       return res.count || 0;
     },
+    staleTime: 60_000,
+  });
+
+  // One specific day's numbers (picker below the summary cards). The state
+  // and query sit above the loading return so the hook count never changes
+  // between renders.
+  const [statsDate, setStatsDate] = useState(() => todayDateString());
+  const { data: dailyStats } = useQuery({
+    queryKey: ["admin", "daily_stats", statsDate],
+    queryFn: () => adminDailyStats(statsDate),
     staleTime: 60_000,
   });
 
@@ -514,6 +529,57 @@ function StatsTab() {
 
   return (
     <div className="space-y-6">
+      {/* One specific day: pick a date to see that day's visits and orders */}
+      <div className="rounded-xl border bg-card p-4 sm:p-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-semibold text-muted-foreground sm:text-base">
+            For date
+          </span>
+          <input
+            type="date"
+            value={statsDate}
+            onChange={(e) => {
+              if (e.target.value) setStatsDate(e.target.value);
+            }}
+            aria-label="Stats date"
+            className="rounded-lg border bg-background px-3 py-2 text-sm font-medium text-foreground outline-none focus:ring-2 focus:ring-primary sm:text-base"
+          />
+          <button
+            onClick={() => setStatsDate(todayDateString())}
+            className="rounded-lg border bg-background px-3 py-2 text-sm font-medium transition hover:bg-muted active:scale-[0.98] sm:text-base"
+          >
+            Today
+          </button>
+        </div>
+        <div className="mt-4 grid grid-cols-3 gap-3">
+          <div>
+            <div className="text-xs text-muted-foreground sm:text-sm">New visitors</div>
+            <div className="mt-1 text-2xl font-bold sm:text-3xl">
+              {dailyStats?.new_visitors ?? "…"}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground sm:text-sm">Total orders</div>
+            <div className="mt-1 text-2xl font-bold sm:text-3xl">
+              {dailyStats?.orders ?? "…"}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-semibold text-primary sm:text-sm">
+              Visits without order
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-primary sm:text-3xl">
+              {dailyStats?.visits_without_orders ?? "…"}
+            </div>
+          </div>
+        </div>
+        <p className="mt-3 text-xs text-muted-foreground sm:text-sm">
+          Visits = people who came to the site first time that day. Visits
+          without order = new visitors minus customers who ordered that day
+          ({dailyStats?.customers ?? 0} customers ordered).
+        </p>
+      </div>
+
       {/* Overall Summary */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <div className="rounded-xl border bg-card p-4 sm:p-6">
@@ -1125,6 +1191,100 @@ function MonthCalendar({
           ? `${formatDDMMYYYY(value)} — ${selectedCount} order${selectedCount === 1 ? "" : "s"}`
           : "Pick a day"}
       </p>
+    </div>
+  );
+}
+
+/* ---------------- Customers (logged in, never ordered) ---------------- */
+function CustomersTab() {
+  const [search, setSearch] = useState("");
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["admin", "non_buyers"],
+    queryFn: () => adminNonBuyers(),
+    staleTime: 60_000,
+  });
+
+  const rows = (data?.rows ?? []).filter((r) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return r.name.toLowerCase().includes(q) || r.phone.includes(q);
+  });
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-3 gap-3">
+        <div className="rounded-xl border bg-card p-4">
+          <div className="text-sm text-muted-foreground">Total logins</div>
+          <div className="mt-1 text-2xl font-bold">{data?.total_logins ?? "…"}</div>
+        </div>
+        <div className="rounded-xl border bg-card p-4">
+          <div className="text-sm text-muted-foreground">Ordered</div>
+          <div className="mt-1 text-2xl font-bold">{data?.with_orders ?? "…"}</div>
+        </div>
+        <div className="rounded-xl border bg-primary/10 p-4 ring-2 ring-primary">
+          <div className="text-sm font-semibold text-primary">Not ordered</div>
+          <div className="mt-1 text-2xl font-extrabold text-primary">
+            {data?.without_orders ?? "…"}
+          </div>
+        </div>
+      </div>
+
+      <p className="text-sm text-muted-foreground">
+        People who logged in with their name and mobile number but have never
+        placed an order. Login recording starts from this deploy — logins
+        before it were not saved.
+      </p>
+
+      <input
+        type="search"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Search name or mobile number…"
+        className="w-full rounded-xl border bg-card px-4 py-3 text-sm shadow-sm outline-none focus:ring-2 focus:ring-primary sm:text-base"
+      />
+
+      {error ? (
+        <p className="text-sm text-red-600">
+          Failed to load customers: {(error as Error).message}
+        </p>
+      ) : isLoading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="animate-pulse rounded-lg border bg-card p-4">
+              <div className="h-4 w-1/3 rounded bg-muted" />
+              <div className="mt-2 h-3 w-1/2 rounded bg-muted" />
+            </div>
+          ))}
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="rounded-xl border bg-card p-6 text-center text-sm text-muted-foreground sm:text-base">
+          {search.trim()
+            ? "No one matches that search."
+            : "Every logged-in customer so far has placed an order."}
+        </p>
+      ) : (
+        <div className="overflow-hidden rounded-xl border bg-card">
+          {rows.map((r) => (
+            <div
+              key={r.phone}
+              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b px-4 py-3 last:border-b-0"
+            >
+              <div className="min-w-0">
+                <div className="truncate font-semibold">{r.name}</div>
+                <div className="text-sm text-muted-foreground">
+                  First login: {new Date(r.first_seen).toLocaleDateString()}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="font-mono font-bold text-primary">{r.phone}</div>
+                <div className="text-sm text-muted-foreground">
+                  Last login: {new Date(r.last_seen).toLocaleDateString()}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
