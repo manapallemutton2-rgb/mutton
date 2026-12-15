@@ -76,7 +76,6 @@ import {
   adminListProducts,
   adminDailyStats,
   adminCustomers,
-  adminUpdateOrderStatus,
   getSettings,
   getCategories,
   getSubcategories,
@@ -2113,14 +2112,6 @@ function OrdersTab() {
     [items],
   );
 
-  const orderStatusMutation = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: string }) =>
-      adminUpdateOrderStatus({ data: { id, status } }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin", "orders"] }),
-    onError: (err) =>
-      alert(err instanceof Error ? err.message : "Failed to update order status"),
-  });
-
   const deleteOrderMutation = useMutation({
     mutationFn: async (orderId: string) => {
       await adminDeleteOrder({ data: { id: orderId } });
@@ -2799,30 +2790,6 @@ function OrdersTab() {
                   </button>
                 </div>
               </div>
-              <div className="mt-3 flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Status</span>
-                <select
-                  value={
-                    ["placed", "packed", "out_for_delivery", "delivered", "cancelled"].includes(
-                      o.fulfillment_status ?? "",
-                    )
-                      ? o.fulfillment_status
-                      : "placed"
-                  }
-                  disabled={orderStatusMutation.isPending}
-                  onChange={(e) =>
-                    orderStatusMutation.mutate({ id: o.id, status: e.target.value })
-                  }
-                  aria-label="Order status"
-                  className="rounded-md border bg-background px-2 py-1.5 text-sm font-medium"
-                >
-                  <option value="placed">Placed</option>
-                  <option value="packed">Packed</option>
-                  <option value="out_for_delivery">Out for delivery</option>
-                  <option value="delivered">Delivered</option>
-                  <option value="cancelled">Cancelled</option>
-                </select>
-              </div>
               <div className="mt-3 text-base font-medium">{o.customer_name || "-"}</div>
               <div className="text-sm text-muted-foreground">
                 Flat {o.flat_no || "-"} | {o.phone}
@@ -2887,31 +2854,6 @@ function OrdersTab() {
                   </td>
                   <td className="p-3 text-right">
                     <div className="flex flex-wrap items-center justify-end gap-2">
-                      <select
-                        value={
-                          [
-                            "placed",
-                            "packed",
-                            "out_for_delivery",
-                            "delivered",
-                            "cancelled",
-                          ].includes(o.fulfillment_status ?? "")
-                            ? o.fulfillment_status
-                            : "placed"
-                        }
-                        disabled={orderStatusMutation.isPending}
-                        onChange={(e) =>
-                          orderStatusMutation.mutate({ id: o.id, status: e.target.value })
-                        }
-                        aria-label="Order status"
-                        className="rounded-md border bg-background px-2 py-1.5 text-xs font-medium"
-                      >
-                        <option value="placed">Placed</option>
-                        <option value="packed">Packed</option>
-                        <option value="out_for_delivery">Out for delivery</option>
-                        <option value="delivered">Delivered</option>
-                        <option value="cancelled">Cancelled</option>
-                      </select>
                       {isPrinterConnected() && (
                         <button
                           onClick={() => doBtPrint(o)}
