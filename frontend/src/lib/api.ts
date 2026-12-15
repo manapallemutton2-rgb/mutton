@@ -357,6 +357,7 @@ export function adminListProducts() {
 export type AdminDailyStats = {
   date: string;
   new_visitors: number;
+  new_logins: number;
   orders: number;
   customers: number;
   visits_without_orders: number;
@@ -378,6 +379,7 @@ export type AdminCustomers = {
   total_logins: number;
   with_orders: number;
   without_orders: number;
+  total_orders: number;
   rows: AdminCustomerRow[];
 };
 

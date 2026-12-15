@@ -305,8 +305,11 @@ def main() -> int:
         res = client.get(f"/api/admin/daily-stats?date={today_ist}", headers=headers)
         stats = res.json() if res.status_code == 200 else {}
         check(
-            "daily-stats counts today's order + visitor",
-            res.status_code == 200 and stats.get("orders", 0) >= 1 and stats.get("new_visitors", 0) >= 1,
+            "daily-stats counts today's order + visitor + logins",
+            res.status_code == 200
+            and stats.get("orders", 0) >= 1
+            and stats.get("new_visitors", 0) >= 1
+            and stats.get("new_logins", 0) >= 1,
             f"{res.status_code} {stats}",
         )
 
@@ -325,8 +328,9 @@ def main() -> int:
             and buyer_count is not None
             and int(buyer_count) >= 1
             and nonbuyer_count is not None
-            and int(nonbuyer_count) == 0,
-            f"{res.status_code} buyer={buyer} nonbuyer={nonbuyer}",
+            and int(nonbuyer_count) == 0
+            and int(cust.get("total_orders") or 0) >= 1,
+            f"{res.status_code} buyer={buyer} nonbuyer={nonbuyer} total_orders={cust.get('total_orders')}",
         )
 
         res = client.get("/api/products/best-sellers?limit=3")

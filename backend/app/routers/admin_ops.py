@@ -878,11 +878,19 @@ async def admin_daily_stats(date: str = "") -> dict:
         """,
         parsed_date,
     )
+    new_logins = await db.fetchval(
+        """
+        SELECT COUNT(*) FROM customer_logins
+         WHERE (first_seen AT TIME ZONE 'Asia/Kolkata')::date = $1::date
+        """,
+        parsed_date,
+    )
     visitors = int(new_visitors or 0)
     customers = int(row["customers"]) if row else 0
     return {
         "date": date,
         "new_visitors": visitors,
+        "new_logins": int(new_logins or 0),
         "orders": int(row["orders"]) if row else 0,
         "customers": customers,
         "visits_without_orders": max(0, visitors - customers),
@@ -924,12 +932,14 @@ async def admin_customers(limit: int = 500) -> dict:
         """,
         _bounded_limit(limit),
     )
+    total_orders = await db.fetchval("SELECT COUNT(*) FROM orders")
     total_int = int(total or 0)
     ordered_int = int(with_orders or 0)
     return {
         "total_logins": total_int,
         "with_orders": ordered_int,
         "without_orders": total_int - ordered_int,
+        "total_orders": int(total_orders or 0),
         "rows": rows,
     }
 

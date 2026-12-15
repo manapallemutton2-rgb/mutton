@@ -1165,11 +1165,17 @@ function CustomersTab() {
             Today
           </button>
         </div>
-        <div className="mt-4 grid grid-cols-3 gap-3">
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div>
             <div className="text-xs text-muted-foreground sm:text-sm">New visitors</div>
             <div className="mt-1 text-2xl font-bold sm:text-3xl">
               {dailyStats?.new_visitors ?? "…"}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground sm:text-sm">New logins</div>
+            <div className="mt-1 text-2xl font-bold sm:text-3xl">
+              {dailyStats?.new_logins ?? "…"}
             </div>
           </div>
           <div>
@@ -1188,13 +1194,13 @@ function CustomersTab() {
           </div>
         </div>
         <p className="mt-3 text-xs text-muted-foreground sm:text-sm">
-          Visits = people who came to the site first time that day. Visits
-          without order = new visitors minus customers who ordered that day
-          ({dailyStats?.customers ?? 0} customers ordered).
+          New visitors/logins = first time that day. Visits without order =
+          new visitors minus customers who ordered that day (
+          {dailyStats?.customers ?? 0} customers ordered).
         </p>
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl border bg-card p-4">
           <div className="text-sm text-muted-foreground">Total logins</div>
           <div className="mt-1 text-2xl font-bold">{data?.total_logins ?? "…"}</div>
@@ -1208,6 +1214,10 @@ function CustomersTab() {
           <div className="mt-1 text-2xl font-extrabold text-primary">
             {data?.without_orders ?? "…"}
           </div>
+        </div>
+        <div className="rounded-xl border bg-card p-4">
+          <div className="text-sm text-muted-foreground">Total orders</div>
+          <div className="mt-1 text-2xl font-bold">{data?.total_orders ?? "…"}</div>
         </div>
       </div>
 
