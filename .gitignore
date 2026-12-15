@@ -39,6 +39,15 @@ MM DOCS/
 media/
 backend/media/
 
+# ------------------------------------------- legacy database dumps (server)
+# pg_dump exports of the OLD Supabase database. They contain real customer
+# names, phone numbers and delivery addresses, and this repository is PUBLIC.
+# They are imported once into local PostgreSQL and then deleted — they are
+# never committed, never pushed, never uploaded anywhere.
+*_rows.sql
+*_dump.sql
+check_dumps.py
+
 # ------------------------------------------------------------ editor / OS
 .vscode/*
 !.vscode/extensions.json
