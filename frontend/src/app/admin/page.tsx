@@ -887,6 +887,15 @@ function formatDDMMYYYY(yyyymmdd: string): string {
   return `${d}/${m}/${y}`;
 }
 
+/** True when an ISO date (YYYY-MM-DD) and a timestamp fall on the same local day. */
+function isSameDay(isoDate: string, timestamp: string): boolean {
+  if (!isoDate) return true;
+  const d = new Date(timestamp);
+  const [y, m, dd] = isoDate.split("-").map(Number);
+  if (Number.isNaN(y) || Number.isNaN(m) || Number.isNaN(dd)) return true;
+  return d.toDateString() === new Date(y, m - 1, dd).toDateString();
+}
+
 function DateCalendarPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -1442,8 +1451,8 @@ function ItemSalesTab() {
 /* ---------------- Orders ---------------- */
 type PrintMode = "a4" | "thermal";
 type PrintScope =
-  | { kind: "community"; communityName: string }
-  | { kind: "block"; communityName: string; blockName: string }
+  | { kind: "community"; communityName: string; date: string }
+  | { kind: "block"; communityName: string; blockName: string; date: string }
   | { kind: "order"; orderNumber: string }
   | null;
 
@@ -1842,19 +1851,15 @@ function OrdersTab() {
     );
 
   const selectedCommunity = communities.find((c) => c.id === selected);
+  const dateFilteredOrders = allOrders.filter((o) => isSameDay(selectedDate, o.created_at));
+
+  // The community dialog, the blocks listed inside it and every print button
+  // there are scoped to the date in the calendar, so a delivery list is always
+  // "this community, this day" rather than the community's whole history.
   const communityOrders = selectedCommunity
-    ? allOrders.filter((o) => o.community_name === selectedCommunity.name)
+    ? dateFilteredOrders.filter((o) => o.community_name === selectedCommunity.name)
     : [];
   const blocks = Array.from(new Set(communityOrders.map((o) => o.block_name))).sort();
-
-  const dateFilteredOrders = selectedDate
-    ? allOrders.filter((o) => {
-        const d = new Date(o.created_at);
-        const [y, m, dd] = selectedDate.split("-").map(Number);
-        const sel = new Date(y, m - 1, dd);
-        return d.toDateString() === sel.toDateString();
-      })
-    : allOrders;
 
   const totalPages = Math.ceil(dateFilteredOrders.length / ORDERS_PER_PAGE);
   const currentPage = Math.min(page, Math.max(0, totalPages - 1));
@@ -1866,13 +1871,20 @@ function OrdersTab() {
   let printOrders: Order[] = [];
   let printTitle = "";
   if (printScope?.kind === "community") {
-    printOrders = allOrders.filter((o) => o.community_name === printScope.communityName);
-    printTitle = printScope.communityName;
+    printOrders = allOrders.filter(
+      (o) =>
+        isSameDay(printScope.date, o.created_at) &&
+        o.community_name === printScope.communityName,
+    );
+    printTitle = `${printScope.communityName} · ${formatDDMMYYYY(printScope.date)}`;
   } else if (printScope?.kind === "block") {
     printOrders = allOrders.filter(
-      (o) => o.community_name === printScope.communityName && o.block_name === printScope.blockName,
+      (o) =>
+        isSameDay(printScope.date, o.created_at) &&
+        o.community_name === printScope.communityName &&
+        o.block_name === printScope.blockName,
     );
-    printTitle = `${printScope.communityName} - Block ${printScope.blockName}`;
+    printTitle = `${printScope.communityName} - Block ${printScope.blockName} · ${formatDDMMYYYY(printScope.date)}`;
   } else if (printScope?.kind === "order") {
     printOrders = allOrders.filter((o) => o.order_number === printScope.orderNumber);
     printTitle = "Single Order";
@@ -1959,10 +1971,28 @@ function OrdersTab() {
                 </svg>
               </button>
             </div>
+
+            {/* Which day this delivery list is for. Shares state with the
+                calendar further down the page, so the dialog, the order list
+                and the printed sheet can never disagree about the date. */}
+            <div className="mb-4">
+              <DateCalendarPicker
+                value={selectedDate}
+                onChange={(v) => {
+                  setSelectedDate(v);
+                  setPage(0);
+                }}
+              />
+            </div>
+
             <div className="mb-4 flex flex-col gap-2 sm:flex-row">
               <button
                 onClick={() =>
-                  doPrint("a4", { kind: "community", communityName: selectedCommunity.name })
+                  doPrint("a4", {
+                    kind: "community",
+                    communityName: selectedCommunity.name,
+                    date: selectedDate,
+                  })
                 }
                 className="flex items-center justify-center gap-1 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
               >
@@ -1970,7 +2000,11 @@ function OrdersTab() {
               </button>
               <button
                 onClick={() =>
-                  doPrint("thermal", { kind: "community", communityName: selectedCommunity.name })
+                  doPrint("thermal", {
+                    kind: "community",
+                    communityName: selectedCommunity.name,
+                    date: selectedDate,
+                  })
                 }
                 className="flex items-center justify-center gap-1 rounded-md bg-secondary px-3 py-2 text-sm font-medium"
               >
@@ -1987,7 +2021,9 @@ function OrdersTab() {
             </div>
 
             {blocks.length === 0 && (
-              <p className="text-sm text-muted-foreground">No orders in this community yet.</p>
+              <p className="text-sm text-muted-foreground">
+                No orders in this community on {formatDDMMYYYY(selectedDate)}.
+              </p>
             )}
 
             <div className="grid gap-2 grid-cols-1 sm:grid-cols-2">
@@ -2009,6 +2045,7 @@ function OrdersTab() {
                             kind: "block",
                             communityName: selectedCommunity.name,
                             blockName,
+                            date: selectedDate,
                           })
                         }
                         className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground"
@@ -2021,6 +2058,7 @@ function OrdersTab() {
                             kind: "block",
                             communityName: selectedCommunity.name,
                             blockName,
+                            date: selectedDate,
                           })
                         }
                         className="rounded bg-secondary px-2 py-1 text-xs"
@@ -2046,7 +2084,8 @@ function OrdersTab() {
 
       {!selected && (
         <div className="no-print rounded-lg border bg-card p-6 text-center text-muted-foreground">
-          Select a community above to view and print its orders (grouped by block).
+          Pick a community, choose a date, then print that day&apos;s orders
+          (grouped by block).
         </div>
       )}
 
