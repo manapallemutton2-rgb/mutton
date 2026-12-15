@@ -524,9 +524,7 @@ export default function CategoryPage() {
         <div className="flex gap-3 md:block">
           <aside className="md:hidden sticky top-2 z-10 w-[72px] shrink-0 overflow-y-auto overscroll-contain rounded-xl border bg-muted/30 py-1 h-[calc(100dvh-160px)]">
             <ul className="space-y-0.5 px-1 py-1">
-              {categoryRows
-                .filter((cat) => !isMeatMember(cat.slug))
-                .map((cat) => {
+              {categoryRows.map((cat) => {
                 const activeCat = cat.slug === categorySlug;
                 return (
                   <li key={cat.slug}>
