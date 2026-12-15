@@ -32,6 +32,7 @@ PUBLIC_SETTINGS = frozenset(
         "popup_posters",
         "shop_whatsapp_number",
         "cod_min_total",
+        "upi_id",
     }
 )
 

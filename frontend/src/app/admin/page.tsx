@@ -2282,6 +2282,20 @@ function OrdersTab() {
       : EMPTY_COUNTS;
   }, [allOrders, communities, selected]);
 
+  // Shop UPI ID for per-bill COD QR codes (Settings tab writes it).
+  const { data: adminSettings = {} } = useQuery<Record<string, string>>({
+    queryKey: ["admin", "settings"],
+    queryFn: async () => {
+      try {
+        return await getSettings();
+      } catch {
+        return {};
+      }
+    },
+    staleTime: 60_000,
+  });
+  const upiId = (adminSettings.upi_id || "").trim();
+
   if (isLoading)
     return (
       <div className="space-y-3">
@@ -2628,7 +2642,7 @@ function OrdersTab() {
       )}
 
       {printScope && printMode === "a4" && (
-        <PrintSheet title={printTitle} orders={printOrders} items={items} />
+        <PrintSheet title={printTitle} orders={printOrders} items={items} upiId={upiId} />
       )}
       {printScope && printMode === "thermal" && (
         <ThermalSheet
@@ -2636,6 +2650,7 @@ function OrdersTab() {
           orders={printOrders}
           items={items}
           groupByBlock={printScope.kind === "community"}
+          upiId={upiId}
         />
       )}
 
@@ -2954,14 +2969,47 @@ function OrdersTab() {
   );
 }
 
+/** Per-bill UPI QR (exact amount encoded) for COD receipts. */
+function CodQr({
+  upiId,
+  amount,
+  imgClassName,
+}: {
+  upiId: string;
+  amount: number;
+  imgClassName: string;
+}) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    if (!upiId) return;
+    let live = true;
+    const text = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(
+      "Manapalle Products",
+    )}&am=${amount.toFixed(2)}&cu=INR`;
+    import("qrcode")
+      .then((mod) => mod.default.toDataURL(text, { width: 256, margin: 1 }))
+      .then((url) => {
+        if (live) setSrc(url);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [upiId, amount]);
+  if (!src) return null;
+  return <img src={src} alt="Scan to pay" className={imgClassName} />;
+}
+
 function PrintSheet({
   title,
   orders,
   items,
+  upiId,
 }: {
   title: string;
   orders: Order[];
   items: OrderItem[];
+  upiId: string;
 }) {
   // One sheet, two clearly separated sections: money already collected online
   // is not money to collect at the door, so whoever delivers should never have
@@ -3072,6 +3120,20 @@ function PrintSheet({
                           </span>
                           <span>INR {Math.round(Number(o.total))}</span>
                         </div>
+                        {section.heading === "CASH ON DELIVERY" && upiId && (
+                          <div className="mt-2 flex justify-end">
+                            <div className="text-center">
+                              <CodQr
+                                upiId={upiId}
+                                amount={Number(o.total)}
+                                imgClassName="h-24 w-24"
+                              />
+                              <p className="mt-1 text-[10px] text-gray-600">
+                                Scan to pay · INR {Math.round(Number(o.total))}
+                              </p>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -3104,11 +3166,13 @@ function ThermalSheet({
   orders,
   items,
   groupByBlock,
+  upiId,
 }: {
   title: string;
   orders: Order[];
   items: OrderItem[];
   groupByBlock: boolean;
+  upiId: string;
 }) {
   const { online, cash } = splitByPayment(orders);
   const sections = [
@@ -3219,6 +3283,18 @@ function ThermalSheet({
                         <div style={{ fontSize: 13, fontWeight: 800 }}>
                           COLLECT: INR {Math.round(Number(o.total))}
                         </div>
+                        {upiId && (
+                          <div style={{ marginTop: "2mm" }}>
+                            <CodQr
+                              upiId={upiId}
+                              amount={Number(o.total)}
+                              imgClassName="mx-auto block h-[30mm] w-[30mm]"
+                            />
+                            <div style={{ fontSize: 10, marginTop: "1mm" }}>
+                              Scan to pay
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                     {o.packing_note && (
@@ -6120,6 +6196,8 @@ function SettingsTab() {
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterError, setPosterError] = useState("");
   const [posterSaved, setPosterSaved] = useState(false);
+  const [upiId, setUpiId] = useState("");
+  const [upiSaved, setUpiSaved] = useState(false);
   const { data: settings = {}, isLoading } = useQuery<Record<string, string>>({
     queryKey: ["admin", "settings"],
     queryFn: async () => {
@@ -6147,12 +6225,14 @@ function SettingsTab() {
     } catch {
       setPosters([]);
     }
+    setUpiId(settings.upi_id || "");
   }, [
     settings.maintenance_message,
     settings.popup_sheep,
     settings.popup_users,
     settings.popup_message,
     settings.popup_posters,
+    settings.upi_id,
   ]);
 
   const toggleMaintenance = async () => {
@@ -6165,6 +6245,13 @@ function SettingsTab() {
     const newValue = ordersOpen ? "false" : "true";
     await adminUpdateSettings({ data: { key: "orders_open", value: newValue } });
     queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+  };
+
+  const saveUpiId = async () => {
+    await adminUpdateSettings({ data: { key: "upi_id", value: upiId.trim() } });
+    queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+    setUpiSaved(true);
+    setTimeout(() => setUpiSaved(false), 2000);
   };
 
   const saveMessage = async () => {
@@ -6422,6 +6509,30 @@ function SettingsTab() {
               No posters — the customer popup will be hidden.
             </span>
           )}
+        </div>
+      </div>
+
+      {/* UPI ID for COD bill QR codes */}
+      <div className="rounded-xl border bg-card p-4 sm:p-6">
+        <h3 className="text-lg font-semibold sm:text-xl">UPI ID (COD bill QR)</h3>
+        <p className="mt-2 text-sm text-muted-foreground sm:text-base">
+          COD bills print a scan-to-pay QR with the exact bill amount when
+          this is set. Example: manapalleproducts@okhdfcbank. Leave empty to
+          hide the QR.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <input
+            value={upiId}
+            onChange={(e) => setUpiId(e.target.value)}
+            placeholder="yourname@okbank"
+            className="min-w-0 flex-1 rounded-xl border bg-background px-4 py-3 text-base outline-none focus:ring-2 focus:ring-primary"
+          />
+          <button
+            onClick={saveUpiId}
+            className="shrink-0 rounded-xl bg-primary px-5 py-3 text-base font-medium text-primary-foreground hover:opacity-90"
+          >
+            {upiSaved ? "Saved!" : "Save UPI ID"}
+          </button>
         </div>
       </div>
 
