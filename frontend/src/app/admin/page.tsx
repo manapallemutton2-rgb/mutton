@@ -1139,6 +1139,87 @@ function CustomersTab() {
     return r.name.toLowerCase().includes(q) || r.phone.includes(q);
   });
 
+  // One-click PDF of the currently visible list (respects the search box).
+  // jsPDF is lazy-loaded so it never weighs down the initial admin bundle.
+  const downloadCustomersPdf = async () => {
+    if (rows.length === 0) return;
+    const { jsPDF } = await import("jspdf");
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
+    const X0 = 14;
+    const cols = [
+      { label: "#", x: X0, w: 8 },
+      { label: "Name", x: X0 + 8, w: 56 },
+      { label: "Mobile", x: X0 + 64, w: 28 },
+      { label: "Status", x: X0 + 92, w: 26 },
+      { label: "Orders", x: X0 + 118, w: 13 },
+      { label: "First login", x: X0 + 131, w: 25 },
+      { label: "Last login", x: X0 + 156, w: 25 },
+    ];
+    const fit = (text: string, width: number) => {
+      let t = text;
+      while (t.length > 1 && doc.getTextWidth(t) > width) t = t.slice(0, -1);
+      return t.length < text.length ? `${t.slice(0, -1)}...` : t;
+    };
+    const drawHeader = (y: number) => {
+      doc.setFillColor(20, 91, 66);
+      doc.rect(X0, y, 181, 8, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(10.5);
+      doc.setTextColor(255, 255, 255);
+      for (const c of cols) doc.text(c.label, c.x + 1.5, y + 5.5);
+      doc.setFont("helvetica", "normal");
+      return y + 8;
+    };
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(16);
+    doc.setTextColor(20, 60, 45);
+    doc.text("Manapalle Products - Customers", X0, 16);
+    doc.setFontSize(11);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(80, 80, 80);
+    doc.text(
+      `Generated: ${new Date().toLocaleString("en-IN")} | Total logins: ${data?.total_logins ?? 0} | Ordered: ${data?.with_orders ?? 0} | Not ordered: ${data?.without_orders ?? 0} | Total orders: ${data?.total_orders ?? 0}`,
+      X0,
+      23,
+    );
+    doc.text(`Listing ${rows.length} customer(s)`, X0, 29);
+
+    let y = drawHeader(34);
+    doc.setFontSize(10.5);
+    rows.forEach((r, idx) => {
+      if (y + 7 > 288) {
+        doc.addPage();
+        y = drawHeader(14);
+      }
+      if (idx % 2 === 1) {
+        doc.setFillColor(245, 245, 240);
+        doc.rect(X0, y, 181, 7, "F");
+      }
+      doc.setTextColor(30, 30, 30);
+      doc.text(String(idx + 1), cols[1].x - 3, y + 5);
+      doc.text(fit(r.name, cols[1].w - 3), cols[1].x + 1.5, y + 5);
+      doc.text(fit(r.phone, cols[2].w - 3), cols[2].x + 1.5, y + 5);
+      if (r.order_count > 0) doc.setTextColor(22, 101, 52);
+      else doc.setTextColor(180, 83, 9);
+      doc.text(r.order_count > 0 ? "Ordered" : "Not ordered", cols[3].x + 1.5, y + 5);
+      doc.setTextColor(30, 30, 30);
+      doc.text(String(r.order_count), cols[4].x + 1.5, y + 5);
+      doc.text(new Date(r.first_seen).toLocaleDateString("en-IN"), cols[5].x + 1.5, y + 5);
+      doc.text(new Date(r.last_seen).toLocaleDateString("en-IN"), cols[6].x + 1.5, y + 5);
+      y += 7;
+    });
+
+    const pages = doc.getNumberOfPages();
+    doc.setFontSize(9);
+    doc.setTextColor(150, 150, 150);
+    for (let p = 1; p <= pages; p++) {
+      doc.setPage(p);
+      doc.text(`Page ${p} of ${pages}`, 105, 292, { align: "center" });
+    }
+    doc.save(`customers-${new Date().toISOString().slice(0, 10)}.pdf`);
+  };
+
   return (
     <div className="space-y-4">
       {/* One specific day: pick a date to see that day's visits and orders */}
@@ -1226,13 +1307,22 @@ function CustomersTab() {
         saved.
       </p>
 
-      <input
-        type="search"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search name or mobile number…"
-        className="w-full rounded-xl border bg-card px-4 py-3 text-sm shadow-sm outline-none focus:ring-2 focus:ring-primary sm:text-base"
-      />
+      <div className="flex gap-2">
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search name or mobile number…"
+          className="min-w-0 flex-1 rounded-xl border bg-card px-4 py-3 text-sm shadow-sm outline-none focus:ring-2 focus:ring-primary sm:text-base"
+        />
+        <button
+          onClick={downloadCustomersPdf}
+          disabled={rows.length === 0 || isLoading}
+          className="flex shrink-0 items-center gap-1.5 rounded-xl bg-[#145B42] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0e4634] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:text-base"
+        >
+          <Download className="h-4 w-4" /> Download PDF
+        </button>
+      </div>
 
       {error ? (
         <p className="text-sm text-red-600">
