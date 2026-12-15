@@ -4,21 +4,11 @@ import { useNavigate } from "@/lib/router";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getPhone, getRole } from "@/lib/session";
-import { Trophy, Flame } from "lucide-react";
-import {
-  getProducts,
-  getCategories,
-  getBestSellers,
-  getWeekSpecials,
-  recordSiteVisitor,
-} from "@/lib/api";
+import { getProducts, getCategories, recordSiteVisitor } from "@/lib/api";
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
 import { PosterPopup } from "@/components/PosterPopup";
 import { PosterSection } from "@/components/PosterSection";
-import { BestSellersPopup } from "@/components/BestSellersPopup";
-import { ProductCard } from "@/components/ProductCard";
-import { useSettings } from "@/lib/use-settings";
 import { usePageTitle } from "@/lib/use-page-title";
 
 type Product = {
@@ -98,14 +88,7 @@ export default function ShopPage() {
   const navigate = useNavigate();
   usePageTitle("Shop - Manapalle Products");
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [cartTick, setCartTick] = useState(0);
 
-  // Re-render best-seller cards (in-cart badges) whenever the cart changes.
-  useEffect(() => {
-    const handler = () => setCartTick((t) => t + 1);
-    window.addEventListener("cart-updated", handler);
-    return () => window.removeEventListener("cart-updated", handler);
-  }, []);
   const [activeDot, setActiveDot] = useState(0);
 
   useEffect(() => {
@@ -174,23 +157,6 @@ export default function ShopPage() {
   // four member ranges never become unreachable from the home screen; its
   // position then falls back to the earliest member's priority until the
   // row lands and Admin → Categories takes over.
-  const { data: settings = {} } = useSettings();
-  const ordersOpen = settings.orders_open !== "false";
-  const { data: bestSellers = [] } = useQuery({
-    queryKey: ["products", "best"],
-    queryFn: () => getBestSellers(),
-    staleTime: 60_000,
-  });
-  const { data: weekSpecials = [] } = useQuery({
-    queryKey: ["products", "week-specials"],
-    queryFn: () => getWeekSpecials(),
-    staleTime: 60_000,
-  });
-  // A product picked for both lists shows once, under Best Sellers.
-  const visibleWeekSpecials = weekSpecials.filter(
-    (p) => !bestSellers.some((b) => b.id === p.id),
-  );
-
   const allSlugs = Array.from(
     new Set([
       ...publicCategories.map((category) => category.slug),
@@ -246,7 +212,6 @@ export default function ShopPage() {
   return (
     <div className="min-h-screen bg-background">
       <PosterPopup />
-      <BestSellersPopup />
       <AppHeader title="Shop" />
       <main className="mx-auto max-w-6xl px-3 py-4 sm:px-4 sm:py-6">
         <OrdersClosedBanner />
@@ -546,66 +511,6 @@ export default function ShopPage() {
             </>
           )}
         </div>
-        {bestSellers.length > 0 && (
-          <section className="mt-8">
-            <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold text-foreground sm:text-xl">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-500 text-white">
-                <Trophy className="h-4.5 w-4.5" />
-              </span>
-              Best Sellers
-            </h2>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {bestSellers.map((p, i) => (
-                <div key={p.id} className="relative">
-                  <span
-                    className={`absolute -left-1 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-full text-sm font-extrabold shadow-md ring-2 ring-white ${
-                      i === 0
-                        ? "bg-amber-400 text-amber-950"
-                        : i === 1
-                          ? "bg-slate-300 text-slate-800"
-                          : "bg-amber-700 text-white"
-                    }`}
-                  >
-                    {i + 1}
-                  </span>
-                  <ProductCard
-                    product={p}
-                    categorySlug={p.category}
-                    ordersOpen={ordersOpen}
-                    onOrdersClosed={() => {}}
-                    cartTick={cartTick}
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-        {visibleWeekSpecials.length > 0 && (
-          <section className="mt-8">
-            <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold text-foreground sm:text-xl">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-red-600 text-white">
-                <Flame className="h-4.5 w-4.5" />
-              </span>
-              Week Specials
-            </h2>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {visibleWeekSpecials.map((p) => (
-                <div key={p.id} className="relative">
-                  <span className="absolute left-2 top-2 z-10 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-white shadow-md">
-                    Week Special
-                  </span>
-                  <ProductCard
-                    product={p}
-                    categorySlug={p.category}
-                    ordersOpen={ordersOpen}
-                    onOrdersClosed={() => {}}
-                    cartTick={cartTick}
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
         <section className="mx-auto mt-6 max-w-4xl">
           <PosterSection />
         </section>

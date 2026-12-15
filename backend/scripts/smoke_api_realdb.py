@@ -11,7 +11,7 @@ to a NUMERIC column raising DataError) passed 29/29 while production
   * admin product insert stores a fractional price
   * order-status cancel restores stock; un-cancel re-deducts
   * customer login is recorded; visitor ping stores the phone
-  * daily-stats and non-buyers endpoints answer from real rows
+  * daily-stats and customers endpoints answer from real rows
 
 SAFETY: refuses to run unless SMOKE_DATABASE_URL points at a database
 whose name contains "smoke". Create and destroy it around the run:
@@ -331,46 +331,6 @@ def main() -> int:
             and int(nonbuyer_count) == 0
             and int(cust.get("total_orders") or 0) >= 1,
             f"{res.status_code} buyer={buyer} nonbuyer={nonbuyer} total_orders={cust.get('total_orders')}",
-        )
-
-        res = client.get("/api/products/best-sellers?limit=3")
-        best = res.json() if res.status_code == 200 else []
-        best_ids = {str(r.get("id")) for r in best}
-        check(
-            "best-sellers ranks the ordered product (public, no auth)",
-            res.status_code == 200 and product_id in best_ids,
-            f"{res.status_code} ids={best_ids}",
-        )
-
-        # Admin-picked best sellers replace the automatic ranking.
-        p2_id = asyncio.run(
-            _scalar("SELECT id::text FROM products WHERE name = 'Smoke Product 2'")
-        )
-        res = client.post(
-            "/api/admin/settings/update",
-            json={"key": "best_seller_ids", "value": json.dumps([p2_id])},
-            headers=headers,
-        )
-        res2 = client.get("/api/products/best-sellers?limit=3")
-        picked = res2.json() if res2.status_code == 200 else []
-        picked_ids = [str(r.get("id")) for r in picked]
-        check(
-            "admin-picked best seller replaces auto ranking",
-            res.status_code == 200 and picked_ids == [p2_id],
-            f"set={res.status_code} picked={picked_ids} want={p2_id}",
-        )
-
-        res = client.post(
-            "/api/admin/settings/update",
-            json={"key": "week_special_ids", "value": json.dumps([product_id])},
-            headers=headers,
-        )
-        res2 = client.get("/api/products/week-specials")
-        week_ids = [str(r.get("id")) for r in (res2.json() if res2.status_code == 200 else [])]
-        check(
-            "week specials returns admin picks",
-            res.status_code == 200 and week_ids == [product_id],
-            f"set={res.status_code} week={week_ids}",
         )
 
     passed = sum(1 for ok, _, _ in results if ok)

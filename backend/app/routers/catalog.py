@@ -7,9 +7,6 @@ another customer's data.
 
 from __future__ import annotations
 
-import json
-import re
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .. import db, ratelimit
@@ -34,15 +31,8 @@ PUBLIC_SETTINGS = frozenset(
         "site_visits",
         "popup_posters",
         "shop_whatsapp_number",
-        "best_seller_ids",
-        "week_special_ids",
     }
 )
-
-_UUID_RE = re.compile(
-    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-)
-
 
 @router.get("/settings")
 async def get_settings() -> dict:
@@ -58,79 +48,6 @@ async def get_products() -> list[dict]:
         f"SELECT {PRODUCT_COLUMNS} FROM products WHERE active = TRUE "
         "ORDER BY priority ASC NULLS LAST, name ASC"
     )
-
-
-async def _picked_products(raw: str | None, cap: int) -> list[dict]:
-    """Products named in an admin-picked settings list, in picked order.
-
-    Inactive or deleted picks are skipped silently — an admin can
-    deactivate a product without the shop breaking.
-    """
-    if raw is None:
-        return []
-    try:
-        parsed = json.loads(raw)
-    except (ValueError, TypeError):
-        return []
-    if not isinstance(parsed, list):
-        return []
-    ids = [i for i in parsed if isinstance(i, str) and _UUID_RE.match(i)][:cap]
-    if not ids:
-        return []
-    rows = await db.fetch(
-        f"SELECT {PRODUCT_COLUMNS} FROM products "
-        "WHERE active = TRUE AND id = ANY($1::uuid[])",
-        ids,
-    )
-    by_id = {str(r["id"]): r for r in rows}
-    return [by_id[i] for i in ids if i in by_id]
-
-
-@router.get("/products/best-sellers")
-async def get_best_sellers(limit: int = 3) -> list[dict]:
-    """Best Sellers for the shop section + opening popup.
-
-    Admin-controlled: the `best_seller_ids` setting (Settings tab, up to
-    3, in picked order) wins when saved — including an explicit empty
-    list, which hides the section. Only when the admin has NEVER saved
-    picks does it fall back to the automatic top-by-revenue ranking, so
-    a fresh shop is never empty out of the box.
-    """
-    raw = await db.fetchval(
-        "SELECT value FROM settings WHERE key = 'best_seller_ids'"
-    )
-    if raw is not None:
-        return await _picked_products(raw, 3)
-    capped = max(1, min(int(limit or 3), 10))
-    return await db.fetch(
-        """
-        SELECT p.id, p.name, p.unit, p.price, p.image_url, p.active, p.stock,
-               p.category, p.subcategory, p.priority, p.description, p.created_at,
-               COALESCE(SUM(oi.quantity * oi.price), 0) AS revenue,
-               COALESCE(SUM(oi.quantity), 0) AS sold_quantity
-          FROM products p
-          JOIN orders o ON o.fulfillment_status <> 'cancelled'
-          JOIN order_items oi ON oi.order_id = o.id AND oi.product_id = p.id
-         WHERE p.active = TRUE
-         GROUP BY p.id
-         ORDER BY revenue DESC, p.name ASC
-         LIMIT $1
-        """,
-        capped,
-    )
-
-
-@router.get("/products/week-specials")
-async def get_week_specials() -> list[dict]:
-    """Admin-picked Week Specials (Settings tab), in picked order.
-
-    Featured products only — normal prices, no offer pricing. Empty
-    until the admin picks some.
-    """
-    raw = await db.fetchval(
-        "SELECT value FROM settings WHERE key = 'week_special_ids'"
-    )
-    return await _picked_products(raw, 12)
 
 
 @router.get("/categories")

@@ -127,20 +127,6 @@ export function getProducts() {
   return get<ProductRow[]>("/api/products");
 }
 
-export type BestSellerProduct = ProductRow & {
-  // Present only on the automatic-ranking fallback response.
-  revenue?: number;
-  sold_quantity?: number;
-};
-
-export function getBestSellers() {
-  return get<BestSellerProduct[]>("/api/products/best-sellers?limit=3");
-}
-
-export function getWeekSpecials() {
-  return get<ProductRow[]>("/api/products/week-specials");
-}
-
 export function getCategories() {
   return get<CategoryRow[]>("/api/categories");
 }
