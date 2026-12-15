@@ -253,17 +253,25 @@ CREATE INDEX IF NOT EXISTS idx_subcategories_category_priority
   ON subcategories (category_slug, priority ASC NULLS LAST, name ASC);
 
 -- =============================================================== seed data
--- Only for a fresh install: every statement is conflict-safe so re-running on
--- a database that already has real data changes nothing.
-
-INSERT INTO products (name, unit, price) VALUES
-  ('Chicken (Curry Cut)', 'kg', 260),
-  ('Chicken (Boneless)', 'kg', 380),
-  ('Mutton', 'kg', 780),
-  ('Fish (Rohu)', 'kg', 300),
-  ('Prawns', 'kg', 550),
-  ('Eggs', 'dozen', 90)
-WHERE NOT EXISTS (SELECT 1 FROM products);
+-- Wrapped in a DO block so the "fresh install only" guard is evaluated exactly
+-- once, before any row is written: re-running on a database that already has
+-- real data changes nothing.
+--
+-- Note: `INSERT ... VALUES ... WHERE` is invalid PostgreSQL - a WHERE clause may
+-- only follow a SELECT - which is why this is a guarded block rather than a
+-- bare INSERT.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM products) THEN
+    INSERT INTO products (name, unit, price, category) VALUES
+      ('Chicken (Curry Cut)', 'kg', 260,   'chicken'),
+      ('Chicken (Boneless)',  'kg', 380,   'chicken'),
+      ('Mutton',              'kg', 780,   'mutton'),
+      ('Fish (Rohu)',         'kg', 300,   'fish'),
+      ('Prawns',              'kg', 550,   'prawns'),
+      ('Eggs',                'dozen', 90, 'eggs');
+  END IF;
+END $$;
 
 INSERT INTO categories (name, slug, image_url) VALUES
   ('Mutton', 'mutton', '/mutton.avif'),
