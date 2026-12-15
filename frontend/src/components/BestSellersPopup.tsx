@@ -3,24 +3,41 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle, X } from "lucide-react";
-import { getBestSellers, getWeekSpecials, type ProductRow } from "@/lib/api";
+import {
+  getBestSellers,
+  getCategories,
+  getWeekSpecials,
+  type ProductRow,
+} from "@/lib/api";
 import { useNavigate } from "@/lib/router";
 import { addToCart, getCart } from "@/lib/cart";
 import { getCategorySizeOptions } from "@/lib/product-sizes";
 import { useSettings } from "@/lib/use-settings";
 
+/**
+ * Product image with graceful fallbacks: the product photo, then its
+ * category photo, then the shop logo tile, then an initial tile. Each
+ * stage advances on load error, so a missing/dead URL never leaves a
+ * broken frame.
+ */
 function Img({
   product,
+  categoryImage,
   className,
 }: {
   product: ProductRow;
+  categoryImage?: string | null;
   className: string;
 }) {
-  const [broken, setBroken] = useState(false);
-  if (!product.image_url || broken) {
+  const [stage, setStage] = useState(0);
+  const sources = [product.image_url, categoryImage, "/MM.jpeg"].filter(
+    (s): s is string => Boolean(s),
+  );
+  const src = sources[stage];
+  if (!src) {
     return (
       <div
-        className={`flex items-center justify-center bg-neutral-200 text-2xl font-bold text-neutral-500 ${className}`}
+        className={`flex items-center justify-center bg-neutral-200 font-bold text-neutral-500 ${className}`}
       >
         {product.name.charAt(0).toUpperCase()}
       </div>
@@ -28,10 +45,10 @@ function Img({
   }
   return (
     <img
-      src={product.image_url}
+      src={src}
       alt={product.name}
       loading="lazy"
-      onError={() => setBroken(true)}
+      onError={() => setStage((s) => s + 1)}
       className={`object-cover ${className}`}
     />
   );
@@ -39,11 +56,13 @@ function Img({
 
 function QuickAddCard({
   product,
+  categoryImage,
   ordersOpen,
   added,
   onAdd,
 }: {
   product: ProductRow;
+  categoryImage?: string | null;
   ordersOpen: boolean;
   added: boolean;
   onAdd: (p: ProductRow) => void;
@@ -55,7 +74,7 @@ function QuickAddCard({
     product.stock == null ? false : inCart >= Number(product.stock);
   return (
     <div className="overflow-hidden rounded-lg border bg-white dark:bg-background">
-      <Img product={product} className="aspect-square w-full" />
+      <Img product={product} categoryImage={categoryImage} className="aspect-square w-full" />
       <div className="p-2">
         <p className="min-h-8 text-xs font-medium leading-tight [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
           {product.name}
@@ -80,11 +99,11 @@ function QuickAddCard({
 
 /**
  * Classic e-commerce confirmation-style popup on the shop page: the #1
- * best seller in a green banner, then Best Sellers and Week Specials as
- * simple product cards with quick add-to-basket. Shown on every shop
- * visit (by design); the admin poster popup renders underneath it, so
- * closing this one reveals the posters. A product picked for both lists
- * appears only under Best Sellers — never twice in the same popup.
+ * best seller in a green banner (with its own quick-add), then Best
+ * Sellers and Week Specials as simple product cards. Shown on every
+ * shop visit (by design); the admin poster popup renders underneath
+ * it, so closing this one reveals the posters. A product picked for
+ * both lists appears only under Best Sellers — never twice here.
  */
 export function BestSellersPopup() {
   const navigate = useNavigate();
@@ -102,6 +121,13 @@ export function BestSellersPopup() {
     queryFn: () => getWeekSpecials(),
     staleTime: 60_000,
   });
+  const { data: categories = [] } = useQuery({
+    queryKey: ["categories", "public"],
+    queryFn: () => getCategories(),
+    staleTime: 60_000,
+  });
+  const categoryImageOf = (slug: string) =>
+    categories.find((c) => String(c.slug || "").toLowerCase() === slug)?.image_url ?? null;
 
   useEffect(() => {
     if (!open) return;
@@ -116,6 +142,7 @@ export function BestSellersPopup() {
   const visibleWeekSpecials = weekSpecials.filter((p) => !bestIds.has(p.id));
   const featured = products[0] ?? visibleWeekSpecials[0];
   const restBest = products.slice(1);
+  const compact = restBest.length === 0 && visibleWeekSpecials.length === 0;
 
   if (!open || !featured) return null;
 
@@ -132,6 +159,12 @@ export function BestSellersPopup() {
     setTimeout(() => setAddedId(""), 1500);
   };
 
+  const featuredInCart = getCart()
+    .filter((c) => c.product_id === featured.id)
+    .reduce((s, c) => s + c.quantity, 0);
+  const featuredOut =
+    featured.stock != null && featuredInCart >= Number(featured.stock);
+
   const cardGridCls = (n: number) =>
     n === 2 ? "grid grid-cols-2 gap-3" : "grid grid-cols-3 gap-3";
 
@@ -144,12 +177,18 @@ export function BestSellersPopup() {
         role="dialog"
         aria-modal="true"
         aria-label="Best sellers and week specials"
-        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-lg bg-white shadow-xl dark:bg-card sm:rounded-lg"
+        className={`max-h-[92vh] w-full overflow-y-auto rounded-t-lg bg-white shadow-xl dark:bg-card sm:rounded-lg ${
+          compact ? "max-w-md" : "max-w-lg"
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Featured product banner */}
-        <div className="relative flex gap-4 bg-[#145B42] p-4 text-white">
-          <Img product={featured} className="h-24 w-24 shrink-0 rounded-md" />
+        <div className={`relative flex gap-4 bg-[#145B42] text-white ${compact ? "p-3" : "p-4"}`}>
+          <Img
+            product={featured}
+            categoryImage={categoryImageOf(featured.category)}
+            className={`shrink-0 rounded-md ${compact ? "h-20 w-20" : "h-24 w-24"}`}
+          />
           <div className="min-w-0 flex-1">
             <p className="flex items-center gap-1.5 text-sm font-semibold text-emerald-200">
               <CheckCircle className="h-4 w-4 text-emerald-300" />
@@ -164,6 +203,19 @@ export function BestSellersPopup() {
                 per {featured.unit}
               </span>
             </p>
+            <button
+              onClick={() => quickAdd(featured)}
+              disabled={!ordersOpen || featuredOut}
+              className="mt-2 rounded bg-white px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-[#145B42] shadow transition hover:bg-emerald-50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {addedId === featured.id
+                ? "Added ✓"
+                : featuredOut
+                  ? "Out of stock"
+                  : ordersOpen
+                    ? "Add to Basket"
+                    : "Closed"}
+            </button>
           </div>
           <button
             onClick={() => setOpen(false)}
@@ -201,6 +253,7 @@ export function BestSellersPopup() {
                 <QuickAddCard
                   key={p.id}
                   product={p}
+                  categoryImage={categoryImageOf(p.category)}
                   ordersOpen={ordersOpen}
                   added={addedId === p.id}
                   onAdd={quickAdd}
@@ -221,6 +274,7 @@ export function BestSellersPopup() {
                 <QuickAddCard
                   key={p.id}
                   product={p}
+                  categoryImage={categoryImageOf(p.category)}
                   ordersOpen={ordersOpen}
                   added={addedId === p.id}
                   onAdd={quickAdd}
