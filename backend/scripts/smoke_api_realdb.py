@@ -27,6 +27,7 @@ Requires `psql` on PATH (applies the .sql files). Run from backend/.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import subprocess
@@ -335,6 +336,37 @@ def main() -> int:
             "best-sellers ranks the ordered product (public, no auth)",
             res.status_code == 200 and product_id in best_ids,
             f"{res.status_code} ids={best_ids}",
+        )
+
+        # Admin-picked best sellers replace the automatic ranking.
+        p2_id = asyncio.run(
+            _scalar("SELECT id::text FROM products WHERE name = 'Smoke Product 2'")
+        )
+        res = client.post(
+            "/api/admin/settings/update",
+            json={"key": "best_seller_ids", "value": json.dumps([p2_id])},
+            headers=headers,
+        )
+        res2 = client.get("/api/products/best-sellers?limit=3")
+        picked = res2.json() if res2.status_code == 200 else []
+        picked_ids = [str(r.get("id")) for r in picked]
+        check(
+            "admin-picked best seller replaces auto ranking",
+            res.status_code == 200 and picked_ids == [p2_id],
+            f"set={res.status_code} picked={picked_ids} want={p2_id}",
+        )
+
+        res = client.post(
+            "/api/admin/settings/update",
+            json={"key": "week_special_ids", "value": json.dumps([product_id])},
+            headers=headers,
+        )
+        res2 = client.get("/api/products/week-specials")
+        week_ids = [str(r.get("id")) for r in (res2.json() if res2.status_code == 200 else [])]
+        check(
+            "week specials returns admin picks",
+            res.status_code == 200 and week_ids == [product_id],
+            f"set={res.status_code} week={week_ids}",
         )
 
     passed = sum(1 for ok, _, _ in results if ok)

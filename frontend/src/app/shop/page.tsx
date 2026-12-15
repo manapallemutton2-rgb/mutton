@@ -4,7 +4,14 @@ import { useNavigate } from "@/lib/router";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getPhone, getRole } from "@/lib/session";
-import { getProducts, getCategories, getBestSellers, recordSiteVisitor } from "@/lib/api";
+import { Trophy, Flame } from "lucide-react";
+import {
+  getProducts,
+  getCategories,
+  getBestSellers,
+  getWeekSpecials,
+  recordSiteVisitor,
+} from "@/lib/api";
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
 import { PosterPopup } from "@/components/PosterPopup";
@@ -172,6 +179,11 @@ export default function ShopPage() {
   const { data: bestSellers = [] } = useQuery({
     queryKey: ["products", "best"],
     queryFn: () => getBestSellers(),
+    staleTime: 60_000,
+  });
+  const { data: weekSpecials = [] } = useQuery({
+    queryKey: ["products", "week-specials"],
+    queryFn: () => getWeekSpecials(),
     staleTime: 60_000,
   });
 
@@ -532,19 +544,60 @@ export default function ShopPage() {
         </div>
         {bestSellers.length > 0 && (
           <section className="mt-8">
-            <h2 className="mb-3 text-lg font-bold text-foreground sm:text-xl">
+            <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold text-foreground sm:text-xl">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-500 text-white">
+                <Trophy className="h-4.5 w-4.5" />
+              </span>
               Best Sellers
             </h2>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {bestSellers.map((p) => (
-                <ProductCard
-                  key={p.id}
-                  product={p}
-                  categorySlug={p.category}
-                  ordersOpen={ordersOpen}
-                  onOrdersClosed={() => {}}
-                  cartTick={cartTick}
-                />
+              {bestSellers.map((p, i) => (
+                <div key={p.id} className="relative">
+                  <span
+                    className={`absolute -left-1 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-full text-sm font-extrabold shadow-md ring-2 ring-white ${
+                      i === 0
+                        ? "bg-amber-400 text-amber-950"
+                        : i === 1
+                          ? "bg-slate-300 text-slate-800"
+                          : "bg-amber-700 text-white"
+                    }`}
+                  >
+                    {i + 1}
+                  </span>
+                  <ProductCard
+                    product={p}
+                    categorySlug={p.category}
+                    ordersOpen={ordersOpen}
+                    onOrdersClosed={() => {}}
+                    cartTick={cartTick}
+                  />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        {weekSpecials.length > 0 && (
+          <section className="mt-8">
+            <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold text-foreground sm:text-xl">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-red-600 text-white">
+                <Flame className="h-4.5 w-4.5" />
+              </span>
+              Week Specials
+            </h2>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {weekSpecials.map((p) => (
+                <div key={p.id} className="relative">
+                  <span className="absolute left-2 top-2 z-10 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-white shadow-md">
+                    Week Special
+                  </span>
+                  <ProductCard
+                    product={p}
+                    categorySlug={p.category}
+                    ordersOpen={ordersOpen}
+                    onOrdersClosed={() => {}}
+                    cartTick={cartTick}
+                  />
+                </div>
               ))}
             </div>
           </section>

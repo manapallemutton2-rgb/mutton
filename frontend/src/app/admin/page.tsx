@@ -17,6 +17,8 @@ import {
   Bluetooth,
   ShoppingCart,
   Megaphone,
+  Trophy,
+  Flame,
   Trash2,
   Download,
   Package,
@@ -6062,6 +6064,11 @@ function SettingsTab() {
   const [posterUploading, setPosterUploading] = useState(false);
   const [posterError, setPosterError] = useState("");
   const [posterSaved, setPosterSaved] = useState(false);
+  const [bestIds, setBestIds] = useState<string[]>([]);
+  const [weekIds, setWeekIds] = useState<string[]>([]);
+  const [featSaved, setFeatSaved] = useState(false);
+  const [featError, setFeatError] = useState("");
+  const [featSearch, setFeatSearch] = useState("");
 
   const { data: settings = {}, isLoading } = useQuery<Record<string, string>>({
     queryKey: ["admin", "settings"],
@@ -6074,6 +6081,18 @@ function SettingsTab() {
       }
     },
     staleTime: 60_000,
+  });
+
+  const { data: allProducts = [] } = useQuery<Product[]>({
+    queryKey: ["admin", "products"],
+    queryFn: async () => {
+      try {
+        return (await adminListProducts()) as Product[];
+      } catch {
+        return [];
+      }
+    },
+    staleTime: 300_000,
   });
 
   const isMaintenance = settings.maintenance_mode === "true";
@@ -6090,12 +6109,30 @@ function SettingsTab() {
     } catch {
       setPosters([]);
     }
+    try {
+      const best = settings.best_seller_ids ? JSON.parse(settings.best_seller_ids) : null;
+      setBestIds(
+        Array.isArray(best) ? best.filter((x) => typeof x === "string").slice(0, 3) : [],
+      );
+    } catch {
+      setBestIds([]);
+    }
+    try {
+      const week = settings.week_special_ids ? JSON.parse(settings.week_special_ids) : null;
+      setWeekIds(
+        Array.isArray(week) ? week.filter((x) => typeof x === "string").slice(0, 12) : [],
+      );
+    } catch {
+      setWeekIds([]);
+    }
   }, [
     settings.maintenance_message,
     settings.popup_sheep,
     settings.popup_users,
     settings.popup_message,
     settings.popup_posters,
+    settings.best_seller_ids,
+    settings.week_special_ids,
   ]);
 
   const toggleMaintenance = async () => {
@@ -6138,6 +6175,57 @@ function SettingsTab() {
     setPosterSaved(true);
     setTimeout(() => setPosterSaved(false), 2000);
   };
+
+  const persistFeatured = async (key: string, next: string[]) => {
+    await adminUpdateSettings({ data: { key, value: JSON.stringify(next) } });
+    queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+    queryClient.invalidateQueries({ queryKey: ["products", "best"] });
+    queryClient.invalidateQueries({ queryKey: ["products", "week-specials"] });
+    setFeatSaved(true);
+    setTimeout(() => setFeatSaved(false), 2000);
+  };
+
+  const toggleFeatured = (
+    list: string[],
+    id: string,
+    cap: number,
+    apply: (next: string[]) => void,
+    key: string,
+    capMsg: string,
+  ) => {
+    setFeatError("");
+    if (list.includes(id)) {
+      const next = list.filter((x) => x !== id);
+      apply(next);
+      void persistFeatured(key, next);
+    } else if (list.length >= cap) {
+      setFeatError(capMsg);
+    } else {
+      const next = [...list, id];
+      apply(next);
+      void persistFeatured(key, next);
+    }
+  };
+
+  const toggleBest = (id: string) =>
+    toggleFeatured(
+      bestIds,
+      id,
+      3,
+      setBestIds,
+      "best_seller_ids",
+      "Best Sellers allows maximum 3 products. Remove one first.",
+    );
+
+  const toggleWeek = (id: string) =>
+    toggleFeatured(
+      weekIds,
+      id,
+      12,
+      setWeekIds,
+      "week_special_ids",
+      "Week Specials allows maximum 12 products. Remove one first.",
+    );
 
   const addPoster = async (file: File) => {
     setPosterError("");
@@ -6189,6 +6277,13 @@ function SettingsTab() {
         <div className="h-4 w-1/3 rounded bg-muted" />
       </div>
     );
+
+  const pickerProducts = allProducts.filter(
+    (p) =>
+      p.active &&
+      (!featSearch.trim() ||
+        p.name.toLowerCase().includes(featSearch.trim().toLowerCase())),
+  );
 
   return (
     <div className="space-y-6">
@@ -6364,6 +6459,103 @@ function SettingsTab() {
             <span className="text-sm text-muted-foreground">
               No posters — the customer popup will be hidden.
             </span>
+          )}
+        </div>
+      </div>
+
+      {/* Best Sellers & Week Specials pickers */}
+      <div className="rounded-xl border bg-card p-4 sm:p-6">
+        <h3 className="flex items-center gap-2 text-lg font-semibold sm:text-xl">
+          <Trophy className="h-5 w-5 text-amber-500 sm:h-6 sm:w-6" />
+          Best Sellers &amp; Week Specials
+        </h3>
+        <p className="mt-2 text-sm text-muted-foreground sm:text-base">
+          Tick products to feature them on the shop. <b>Best</b> (max 3, in
+          tick order) shows in the popup and Best Sellers section — tick none
+          and the top sellers by sales show automatically. <b>Week</b> (max
+          12) shows with a Week Special badge at normal prices. Saves
+          immediately.
+        </p>
+
+        {featError && (
+          <p className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {featError}
+          </p>
+        )}
+
+        <input
+          type="search"
+          value={featSearch}
+          onChange={(e) => setFeatSearch(e.target.value)}
+          placeholder="Search products to pick…"
+          className="mt-4 w-full rounded-xl border bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-primary sm:text-base"
+        />
+
+        <div className="mt-3 max-h-80 space-y-1 overflow-y-auto pr-1">
+          {pickerProducts.length === 0 && (
+            <p className="py-4 text-center text-sm text-muted-foreground">
+              No active products match.
+            </p>
+          )}
+          {pickerProducts.map((p) => {
+            const isBest = bestIds.includes(p.id);
+            const isWeek = weekIds.includes(p.id);
+            return (
+              <div
+                key={p.id}
+                className="flex items-center gap-3 rounded-lg border bg-background px-3 py-2"
+              >
+                {p.image_url ? (
+                  <img
+                    src={p.image_url}
+                    alt={p.name}
+                    loading="lazy"
+                    className="h-10 w-10 shrink-0 rounded-md object-cover"
+                  />
+                ) : (
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-sm font-bold text-primary">
+                    {p.name.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{p.name}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {p.category} · INR {Math.round(Number(p.price))}
+                  </div>
+                </div>
+                <button
+                  onClick={() => toggleBest(p.id)}
+                  aria-pressed={isBest}
+                  className={
+                    isBest
+                      ? "shrink-0 rounded-full bg-amber-500 px-3 py-1 text-xs font-bold text-white"
+                      : "shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition hover:bg-muted"
+                  }
+                >
+                  Best
+                </button>
+                <button
+                  onClick={() => toggleWeek(p.id)}
+                  aria-pressed={isWeek}
+                  className={
+                    isWeek
+                      ? "shrink-0 rounded-full bg-red-600 px-3 py-1 text-xs font-bold text-white"
+                      : "shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition hover:bg-muted"
+                  }
+                >
+                  Week
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <span className="text-sm text-muted-foreground">
+            Best: {bestIds.length}/3 · Week: {weekIds.length}/12
+          </span>
+          {featSaved && (
+            <span className="text-sm font-medium text-green-600">Saved!</span>
           )}
         </div>
       </div>
