@@ -148,7 +148,9 @@ def main() -> int:
     ids = seed()
     product_id = ids["product_id"]
 
-    with TestClient(app) as client:
+    # raise_server_exceptions=False: a 500 must become a FAIL line with a
+    # summary at the end, not a traceback that hides the remaining checks.
+    with TestClient(app, raise_server_exceptions=False) as client:
         # ------------------------------------------------------------ logins
         res = client.post(
             "/api/auth/login", json={"name": "Smoke Buyer", "phone": "9812345670"}

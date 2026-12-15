@@ -856,7 +856,10 @@ async def admin_daily_stats(date: str = "") -> dict:
     if not _DATE_RE.match(date or ""):
         raise RuntimeError("Invalid date")
     try:
-        _datetime.strptime(date, "%Y-%m-%d")
+        # asyncpg infers a date parameter from the ::date cast and its
+        # encoder requires a real date object — passing the raw string
+        # raises DataError ("'str' object has no attribute 'toordinal'").
+        parsed_date = _datetime.strptime(date, "%Y-%m-%d").date()
     except ValueError:
         raise RuntimeError("Invalid date") from None
 
@@ -865,7 +868,7 @@ async def admin_daily_stats(date: str = "") -> dict:
         SELECT COUNT(*) FROM site_visitors
          WHERE (first_seen AT TIME ZONE 'Asia/Kolkata')::date = $1::date
         """,
-        date,
+        parsed_date,
     )
     row = await db.fetchrow(
         """
@@ -873,7 +876,7 @@ async def admin_daily_stats(date: str = "") -> dict:
           FROM orders
          WHERE (created_at AT TIME ZONE 'Asia/Kolkata')::date = $1::date
         """,
-        date,
+        parsed_date,
     )
     visitors = int(new_visitors or 0)
     customers = int(row["customers"]) if row else 0
