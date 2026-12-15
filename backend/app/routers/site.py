@@ -71,13 +71,28 @@ async def record_site_visitor(request: Request, payload: dict) -> dict:
     visitor_id = payload.get("visitorId")
     if not isinstance(visitor_id, str) or not VISITOR_ID_RE.match(visitor_id):
         raise RuntimeError("Invalid visitor")
+
+    # Logged-in visitors send their mobile number so visits can be tied
+    # to a person (visits -> logins -> orders). Optional and forgiving:
+    # anything that is not a plausible Indian mobile is stored as NULL,
+    # and a later anonymous ping never erases a known number.
+    phone = None
+    phone_raw = payload.get("phone")
+    if isinstance(phone_raw, str):
+        digits = re.sub(r"\D", "", phone_raw)[-10:]
+        if re.fullmatch(r"[6-9]\d{9}", digits):
+            phone = digits
+
     await db.execute(
         """
-        INSERT INTO site_visitors (visitor_id, last_seen)
-        VALUES ($1, now())
-        ON CONFLICT (visitor_id) DO UPDATE SET last_seen = now()
+        INSERT INTO site_visitors (visitor_id, phone, last_seen)
+        VALUES ($1, $2, now())
+        ON CONFLICT (visitor_id) DO UPDATE
+           SET last_seen = now(),
+               phone = COALESCE(EXCLUDED.phone, site_visitors.phone)
         """,
         visitor_id,
+        phone,
     )
     return {"ok": True}
 

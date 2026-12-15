@@ -33,6 +33,7 @@ from ..clients import get_http_client
 from ..config import razorpay_credentials
 from ..services.common import deduct_order_stock, wait_for_paid_order
 from ..services.pricing import calculate_price_breakdown, js_round
+from ..routers.auth import normalize_phone
 
 log = logging.getLogger("payments")
 
@@ -50,10 +51,28 @@ _UUID_RE = re.compile(
 )
 
 STAGING_COLUMNS = (
-    "id, razorpay_order_id, phone, customer_name, flat_no, alt_phone, "
+    "id, razorpay_order_id, phone, customer_name, flat_no, alt_phone, email, "
     "packing_note, community_id, block_id, community_name, block_name, total, "
     "items, payment_status"
 )
+
+
+def _clean_phone(value: Any) -> str | None:
+    """Canonical 10-digit mobile (see orders.py rationale); keep raw text
+    when the shape is unrecognised rather than rejecting the checkout."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return normalize_phone(value) or value.strip()
+
+
+def _clean_email(value: Any) -> str | None:
+    """Optional contact email: absent is fine, malformed is rejected."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()[:254]
+    if "@" not in text or "." not in text.rsplit("@", 1)[-1]:
+        raise RuntimeError("Invalid email address")
+    return text
 
 
 def _basic_auth(key_id: str, key_secret: str) -> str:
@@ -265,13 +284,13 @@ async def create_order_from_pending(
         order = await conn.fetchrow(
             """
             INSERT INTO orders (
-              phone, customer_name, flat_no, alt_phone, packing_note,
+              phone, customer_name, flat_no, alt_phone, packing_note, email,
               community_id, block_id, community_name, block_name,
               total, status, payment_status, payment_method,
               razorpay_order_id, razorpay_payment_id, razorpay_signature
             )
-            VALUES ($1, $2, $3, $4, $5, $6::uuid, $7::uuid, $8, $9, $10,
-                    'paid', 'paid', 'razorpay', $11, $12, $13)
+            VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, $8::uuid, $9, $10, $11,
+                    'paid', 'paid', 'razorpay', $12, $13, $14)
             RETURNING id, order_number
             """,
             pending.get("phone"),
@@ -279,6 +298,7 @@ async def create_order_from_pending(
             pending.get("flat_no"),
             pending.get("alt_phone"),
             pending.get("packing_note"),
+            pending.get("email"),
             uuid_or_none(pending.get("community_id")),
             uuid_or_none(pending.get("block_id")),
             pending.get("community_name") or "",
@@ -386,17 +406,18 @@ async def create_razorpay_order(payload: dict[str, Any]) -> dict[str, Any]:
     await db.execute(
         """
         INSERT INTO pending_orders (
-          phone, customer_name, flat_no, alt_phone, packing_note,
+          phone, customer_name, flat_no, alt_phone, packing_note, email,
           community_id, block_id, community_name, block_name,
           total, items, razorpay_order_id, payment_status
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, 'pending')
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, 'pending')
         """,
-        order.get("phone"),
+        _clean_phone(order.get("phone")),
         order.get("customer_name"),
         order.get("flat_no"),
-        order.get("alt_phone"),
+        _clean_phone(order.get("alt_phone")),
         order.get("packing_note"),
+        _clean_email(order.get("email")),
         order.get("community_id"),
         order.get("block_id"),
         order.get("community_name"),

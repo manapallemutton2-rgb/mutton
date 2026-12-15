@@ -29,6 +29,7 @@ from .. import db, ratelimit
 from ..ratelimit import client_key
 from ..services.common import convert_quantity, fetch_units
 from ..services.pricing import calculate_price_breakdown, js_round
+from .auth import normalize_phone
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -68,9 +69,34 @@ def _optional_text(value: Any, max_length: int = 500) -> str:
     return value.strip()[:max_length]
 
 
+def _clean_phone(value: Any) -> str | None:
+    """Store mobiles in one canonical form (10 digits).
+
+    Login already normalises, but legacy rows and direct API callers may
+    send +91/spaces/dashes — the admin panels compare last-10-digits,
+    and new writes should simply be clean. Unrecognised shapes are kept
+    as sent rather than rejecting an order that used to be accepted.
+    """
+    text = _optional_text(value, 20)
+    if not text:
+        return None
+    return normalize_phone(text) or text
+
+
+def _clean_email(value: Any) -> str | None:
+    """Optional contact email: absent is fine, malformed is rejected."""
+    text = _optional_text(value, 254)
+    if not text:
+        return None
+    if "@" not in text or "." not in text.rsplit("@", 1)[-1]:
+        raise RuntimeError("Invalid email address")
+    return text
+
+
 def _validate_order(order: dict[str, Any]) -> None:
     for field in ("phone", "customer_name", "flat_no", "community_name", "block_name"):
         _as_text(order.get(field), field)
+    _clean_email(order.get("email"))  # shape check only; stored at insert
     # Re-checked here because `_price_items` stores the value the caller sent;
     # the shape matters more than the content (the UI picks these from lists).
     _uuid_or_none(order.get("community_id"))
@@ -206,18 +232,20 @@ async def place_order(request: Request, payload: dict) -> dict:
     row = await db.fetchrow(
         """
         INSERT INTO orders (
-          phone, customer_name, flat_no, alt_phone, packing_note,
+          phone, customer_name, flat_no, alt_phone, packing_note, email,
           community_id, block_id, community_name, block_name,
-          total, status, payment_status, payment_method
+          total, status, payment_status, payment_method, fulfillment_status
         )
-        VALUES ($1, $2, $3, $4, $5, $6::uuid, $7::uuid, $8, $9, $10, 'pending', 'unpaid', 'cod')
+        VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, $8::uuid, $9, $10, $11,
+                'pending', 'unpaid', 'cod', 'placed')
         RETURNING id, order_number
         """,
-        _as_text(order.get("phone"), "Phone", 20),
+        _clean_phone(order.get("phone")),
         _as_text(order.get("customer_name"), "Name", 120),
         _as_text(order.get("flat_no"), "Flat number", 40),
-        _optional_text(order.get("alt_phone"), 20),
+        _clean_phone(order.get("alt_phone")),
         _optional_text(order.get("packing_note"), 500),
+        _clean_email(order.get("email")),
         _uuid_or_none(order.get("community_id")),
         _uuid_or_none(order.get("block_id")),
         _as_text(order.get("community_name"), "Community", 120),

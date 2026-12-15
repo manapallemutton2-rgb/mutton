@@ -84,6 +84,8 @@ CREATE TABLE IF NOT EXISTS orders (
   status TEXT NOT NULL DEFAULT 'pending',
   payment_status TEXT NOT NULL DEFAULT 'unpaid',
   payment_method TEXT,
+  email TEXT,
+  fulfillment_status TEXT NOT NULL DEFAULT 'placed',
   razorpay_order_id TEXT,
   razorpay_payment_id TEXT,
   razorpay_signature TEXT,
@@ -118,6 +120,7 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS site_visitors (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   visitor_id TEXT NOT NULL UNIQUE,
+  phone TEXT,
   first_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_seen TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -145,6 +148,7 @@ CREATE TABLE IF NOT EXISTS pending_orders (
   customer_name TEXT NOT NULL,
   flat_no TEXT NOT NULL,
   alt_phone TEXT,
+  email TEXT,
   packing_note TEXT,
   community_id TEXT,
   block_id TEXT,

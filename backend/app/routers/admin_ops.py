@@ -28,6 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from .. import db
 from ..auth import require_admin
 from ..config import IMAGE_BUCKET, image_url_for, media_dir
+from ..services.common import convert_quantity, fetch_units
 
 log = logging.getLogger("admin")
 
@@ -799,9 +800,9 @@ async def admin_list_orders(limit: int = DEFAULT_ORDER_LIMIT) -> list[dict]:
     for the whole table."""
     return await db.fetch(
         """
-        SELECT id, order_number, phone, customer_name, flat_no, alt_phone,
+        SELECT id, order_number, phone, customer_name, flat_no, alt_phone, email,
                packing_note, community_id, block_id, community_name, block_name,
-               total, status, payment_status, payment_method,
+               total, status, payment_status, payment_method, fulfillment_status,
                razorpay_order_id, razorpay_payment_id,
                created_at
           FROM orders
@@ -927,6 +928,77 @@ async def admin_non_buyers(limit: int = 500) -> dict:
         "without_orders": total_int - ordered_int,
         "rows": rows,
     }
+
+
+FULFILLMENT_STATUSES = {"placed", "packed", "out_for_delivery", "delivered", "cancelled"}
+
+
+@router.post("/orders/status")
+async def admin_update_order_status(payload: dict) -> dict:
+    """Move an order along its delivery lifecycle.
+
+    Cancelling returns every line to stock (COD no-shows previously
+    leaked it permanently, since stock deducts at placement); moving
+    back out of cancelled re-deducts and fails cleanly when stock is
+    no longer there. Re-applying the current status is a no-op.
+    """
+    order_id = payload.get("id")
+    new_status = payload.get("status")
+    if not isinstance(order_id, str) or not _UUID_RE.match(order_id):
+        raise RuntimeError("Invalid order id")
+    if new_status not in FULFILLMENT_STATUSES:
+        raise RuntimeError("Invalid status")
+
+    row = await db.fetchrow(
+        "SELECT fulfillment_status FROM orders WHERE id = $1", order_id
+    )
+    if row is None:
+        raise RuntimeError("Order not found")
+    old_status = row["fulfillment_status"] or "placed"
+    if old_status == new_status:
+        return {"success": True, "status": new_status}
+
+    if (new_status == "cancelled") != (old_status == "cancelled"):
+        restoring = new_status == "cancelled"
+        items = await db.fetch(
+            """
+            SELECT product_id, unit, quantity FROM order_items
+             WHERE order_id = $1 AND product_id IS NOT NULL
+            """,
+            order_id,
+        )
+        units = await fetch_units([str(i["product_id"]) for i in items])
+        for item in items:
+            product_id = str(item["product_id"])
+            converted = convert_quantity(
+                units.get(product_id) or "kg",
+                str(item["unit"] or ""),
+                float(item["quantity"] or 0),
+            )
+            if restoring:
+                await db.fetchrow(
+                    "SELECT restore_product_stock($1::uuid, $2::numeric)",
+                    product_id,
+                    converted,
+                )
+            else:
+                result = await db.fetchrow(
+                    "SELECT * FROM deduct_product_stock($1::uuid, $2::numeric)",
+                    product_id,
+                    converted,
+                )
+                if not result or not result.get("success"):
+                    raise RuntimeError(
+                        "Not enough stock to restore this order. "
+                        "Add stock first, or keep it cancelled."
+                    )
+
+    await db.execute(
+        "UPDATE orders SET fulfillment_status = $1 WHERE id = $2",
+        new_status,
+        order_id,
+    )
+    return {"success": True, "status": new_status}
 
 
 @router.get("/products")
