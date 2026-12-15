@@ -28,7 +28,7 @@ export function buildOrderThankYouMessage(
 ): string {
   const lines = items.map((i) => {
     const amt = Math.round(Number(i.price) * Number(i.quantity));
-    return `â€¢ ${i.product_name} (${i.unit} x${i.quantity}) - Rs.${amt}`;
+    return `• ${i.product_name} (${i.unit} x${i.quantity}) - Rs.${amt}`;
   });
 
   const parts = [

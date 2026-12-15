@@ -925,6 +925,47 @@ function countOrdersByDay(orders: Order[]): Map<string, number> {
 
 const EMPTY_COUNTS = new Map<string, number>();
 
+/**
+ * An order settled through Razorpay.
+ *
+ * Everything else is cash on delivery: the legacy app often left
+ * payment_method NULL, and the new checkout writes `cod`, so grouping on
+ * payment_status === "paid" is the one rule that covers both eras. The two
+ * groups are exact complements — no order can land in both or neither.
+ */
+function isPaidOnline(o: Order): boolean {
+  return o.payment_status === "paid";
+}
+
+/** Rounded rupee total for a set of orders. */
+function sumOf(orders: Order[]): number {
+  return Math.round(orders.reduce((s, o) => s + Number(o.total), 0));
+}
+
+/** Split orders into the two payment groups, in a stable order. */
+function splitByPayment(orders: Order[]): { online: Order[]; cash: Order[] } {
+  return {
+    online: orders.filter(isPaidOnline),
+    cash: orders.filter((o) => !isPaidOnline(o)),
+  };
+}
+
+/** Marks one row as money already taken or money still to collect. */
+function PaymentBadge({ order }: { order: Order }) {
+  const online = isPaidOnline(order);
+  return (
+    <span
+      className={`ml-2 inline-block rounded px-1.5 py-0.5 align-middle text-[10px] font-bold ${
+        online
+          ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300"
+          : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+      }`}
+    >
+      {online ? "PAID" : "CASH"}
+    </span>
+  );
+}
+
 function DateCalendarPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -1553,7 +1594,7 @@ function ItemSalesTab() {
       {chartData.length > 0 && (
         <div className="rounded-xl border bg-card p-6">
           <h3 className="mb-4 text-lg font-semibold">
-            {category === "all" ? "All" : category.charAt(0).toUpperCase() + category.slice(1)} â€”
+            {category === "all" ? "All" : category.charAt(0).toUpperCase() + category.slice(1)} —
             Top Products by {sortBy === "revenue" ? "Revenue" : "Quantity"}
           </h3>
           <div className="h-80">
@@ -1581,7 +1622,7 @@ function ItemSalesTab() {
         </div>
       )}
 
-      {/* Tables â€” show split or combined */}
+      {/* Tables — show split or combined */}
       {category === "all" ? (
         <>
           {muttonStats.length > 0 && renderTable(muttonStats, "Mutton Items", "text-red-600")}
@@ -1614,6 +1655,8 @@ function OrdersTab() {
   const [printScope, setPrintScope] = useState<PrintScope>(null);
   const [page, setPage] = useState(0);
   const [selectedDate, setSelectedDate] = useState<string>(todayDateString());
+  // "all" keeps the day's whole list; the other two isolate one payment kind.
+  const [paymentFilter, setPaymentFilter] = useState<"all" | "online" | "cash">("all");
   const [newOrderAlert, setNewOrderAlert] = useState<Order | null>(null);
   const { data: settings = {} } = useQuery<Record<string, string>>({
     queryKey: ["admin", "orders-settings"],
@@ -2010,7 +2053,24 @@ function OrdersTab() {
   const communityOrders = selectedCommunity
     ? dateFilteredOrders.filter((o) => o.community_name === selectedCommunity.name)
     : [];
-  const blocks = Array.from(new Set(communityOrders.map((o) => o.block_name))).sort();
+
+  // Online and cash are two different jobs on delivery day — one is money
+  // already in the bank, the other is money to collect at the door — so both
+  // lists and both print sheets are split the same way, and the two groups are
+  // exact complements of the day (they never overlap and never leave a gap).
+  const { online: onlineDateOrders, cash: cashDateOrders } = splitByPayment(dateFilteredOrders);
+  const { online: onlineCommunityOrders, cash: cashCommunityOrders } =
+    splitByPayment(communityOrders);
+  const visibleOrders =
+    paymentFilter === "online"
+      ? onlineDateOrders
+      : paymentFilter === "cash"
+        ? cashDateOrders
+        : dateFilteredOrders;
+  const emptyMessage =
+    paymentFilter === "all"
+      ? `No orders for ${formatDDMMYYYY(selectedDate)}`
+      : `No ${paymentFilter === "online" ? "online-paid" : "cash-on-delivery"} orders for ${formatDDMMYYYY(selectedDate)}`;
 
   // The calendar tallies cover EVERY date, not just the selected one — that is
   // the point of printing them: an empty day has to look empty before it is
@@ -2025,9 +2085,9 @@ function OrdersTab() {
     [allOrders, selectedCommunity],
   );
 
-  const totalPages = Math.ceil(dateFilteredOrders.length / ORDERS_PER_PAGE);
+  const totalPages = Math.ceil(visibleOrders.length / ORDERS_PER_PAGE);
   const currentPage = Math.min(page, Math.max(0, totalPages - 1));
-  const paginatedOrders = dateFilteredOrders.slice(
+  const paginatedOrders = visibleOrders.slice(
     currentPage * ORDERS_PER_PAGE,
     (currentPage + 1) * ORDERS_PER_PAGE,
   );
@@ -2185,64 +2245,88 @@ function OrdersTab() {
               )}
             </div>
 
-            {blocks.length === 0 && (
+            {communityOrders.length === 0 && (
               <p className="text-sm text-muted-foreground">
                 No orders in this community on {formatDDMMYYYY(selectedDate)}.
               </p>
             )}
 
-            <div className="grid gap-2 grid-cols-1 sm:grid-cols-2">
-              {blocks.map((blockName) => {
-                const bOrders = communityOrders.filter((o) => o.block_name === blockName);
-                return (
+            {/* Two piles, clearly headed: money already taken online, and
+                money still to collect at the door. A pile with nothing in it
+                is dropped rather than shown as a heading over nothing. */}
+            {[
+              { key: "online", label: "Online paid", rows: onlineCommunityOrders },
+              { key: "cash", label: "Cash on delivery", rows: cashCommunityOrders },
+            ]
+              .filter((group) => group.rows.length > 0)
+              .map((group) => (
+                <div key={group.key} className="mb-4">
                   <div
-                    key={blockName}
-                    className="flex items-center justify-between rounded-md border bg-background p-3"
+                    className={`mb-2 rounded-md px-3 py-1.5 text-xs font-bold ${
+                      group.key === "online"
+                        ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300"
+                        : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                    }`}
                   >
-                    <div>
-                      <div className="font-semibold">Block {blockName}</div>
-                      <div className="text-xs text-muted-foreground">{bOrders.length} orders</div>
-                    </div>
-                    <div className="flex gap-1">
-                      <button
-                        onClick={() =>
-                          doPrint("a4", {
-                            kind: "block",
-                            communityName: selectedCommunity.name,
-                            blockName,
-                            date: selectedDate,
-                          })
-                        }
-                        className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground"
-                      >
-                        A4
-                      </button>
-                      <button
-                        onClick={() =>
-                          doPrint("thermal", {
-                            kind: "block",
-                            communityName: selectedCommunity.name,
-                            blockName,
-                            date: selectedDate,
-                          })
-                        }
-                        className="rounded bg-secondary px-2 py-1 text-xs"
-                      >
-                        Thermal
-                      </button>
-                      {isPrinterConnected() && (
-                        <button
-                          onClick={() => doBtPrintBatch(bOrders)}
-                          className="rounded bg-green-700 px-2 py-1 text-xs text-white"
-                        >
-                          BT
-                        </button>
-                      )}
-                    </div>
+                    {group.label} &middot; {group.rows.length} order
+                    {group.rows.length !== 1 ? "s" : ""} &middot; INR {sumOf(group.rows)}
                   </div>
-                );
-              })}
-            </div>
+                  <div className="grid gap-2 grid-cols-1 sm:grid-cols-2">
+                    {Array.from(new Set(group.rows.map((o) => o.block_name)))
+                      .sort()
+                      .map((blockName) => {
+                        const bOrders = group.rows.filter((o) => o.block_name === blockName);
+                        return (
+                          <div
+                            key={blockName}
+                            className="flex items-center justify-between rounded-md border bg-background p-3"
+                          >
+                            <div>
+                              <div className="font-semibold">Block {blockName}</div>
+                              <div className="text-xs text-muted-foreground">{bOrders.length} orders</div>
+                            </div>
+                            <div className="flex gap-1">
+                              <button
+                                onClick={() =>
+                                  doPrint("a4", {
+                                    kind: "block",
+                                    communityName: selectedCommunity.name,
+                                    blockName,
+                                    date: selectedDate,
+                                  })
+                                }
+                                className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground"
+                              >
+                                A4
+                              </button>
+                              <button
+                                onClick={() =>
+                                  doPrint("thermal", {
+                                    kind: "block",
+                                    communityName: selectedCommunity.name,
+                                    blockName,
+                                    date: selectedDate,
+                                  })
+                                }
+                                className="rounded bg-secondary px-2 py-1 text-xs"
+                              >
+                                Thermal
+                              </button>
+                              {isPrinterConnected() && (
+                                <button
+                                  onClick={() => doBtPrintBatch(bOrders)}
+                                  className="rounded bg-green-700 px-2 py-1 text-xs text-white"
+                                >
+                                  BT
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+              ))}
           </div>
         </div>
       )}
@@ -2327,7 +2411,8 @@ function OrdersTab() {
         </div>
         <div className="no-print mb-4 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-muted-foreground">
-            Orders for {formatDDMMYYYY(selectedDate)} ({dateFilteredOrders.length})
+            Orders for {formatDDMMYYYY(selectedDate)} ({visibleOrders.length}
+            {paymentFilter !== "all" ? ` of ${dateFilteredOrders.length}` : ""})
           </h3>
           {allOrders.length > 0 && (
             <div className="flex items-center gap-2">
@@ -2378,6 +2463,40 @@ function OrdersTab() {
           )}
         </div>
 
+        {/* One day can hold two very different kinds of order: money already
+            collected online, and money still to collect at the door. Each
+            button shows what is in that pile, so the split is readable before
+            anything is clicked. */}
+        <div className="no-print mb-4 flex flex-wrap gap-2">
+          {[
+            { key: "all" as const, label: "All orders", rows: dateFilteredOrders },
+            { key: "online" as const, label: "Online paid", rows: onlineDateOrders },
+            { key: "cash" as const, label: "Cash on delivery", rows: cashDateOrders },
+          ].map((g) => {
+            const active = paymentFilter === g.key;
+            const activeClass =
+              g.key === "online"
+                ? "border-green-600 bg-green-600 text-white"
+                : g.key === "cash"
+                  ? "border-amber-500 bg-amber-500 text-white"
+                  : "border-primary bg-primary text-primary-foreground";
+            return (
+              <button
+                key={g.key}
+                onClick={() => {
+                  setPaymentFilter(g.key);
+                  setPage(0);
+                }}
+                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                  active ? activeClass : "border-border bg-card text-muted-foreground hover:bg-accent"
+                }`}
+              >
+                {g.label} &middot; {g.rows.length} &middot; INR {sumOf(g.rows)}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Mobile: card view */}
         <div className="space-y-4 md:hidden">
           {paginatedOrders.map((o) => (
@@ -2385,6 +2504,7 @@ function OrdersTab() {
               <div className="flex items-start justify-between">
                 <div>
                   <span className="font-mono font-bold text-primary text-lg">{o.order_number}</span>
+                  <PaymentBadge order={o} />
                   <span className="ml-3 text-sm text-muted-foreground">
                     {new Date(o.created_at).toLocaleString()}
                   </span>
@@ -2436,9 +2556,9 @@ function OrdersTab() {
               </div>
             </div>
           ))}
-          {dateFilteredOrders.length === 0 && (
+          {visibleOrders.length === 0 && (
             <div className="rounded-lg border bg-card p-4 text-center text-muted-foreground">
-              No orders for {formatDDMMYYYY(selectedDate)}
+              {emptyMessage}
             </div>
           )}
         </div>
@@ -2463,7 +2583,10 @@ function OrdersTab() {
             <tbody>
               {paginatedOrders.map((o) => (
                 <tr key={o.id} className="border-t">
-                  <td className="p-3 font-mono font-bold">{o.order_number}</td>
+                  <td className="p-3 font-mono font-bold">
+                    {o.order_number}
+                    <PaymentBadge order={o} />
+                  </td>
                   <td className="p-3">{new Date(o.created_at).toLocaleString()}</td>
                   <td className="p-3 font-medium">{o.customer_name || "-"}</td>
                   <td className="p-3">{o.flat_no || "-"}</td>
@@ -2503,10 +2626,10 @@ function OrdersTab() {
                   </td>
                 </tr>
               ))}
-              {dateFilteredOrders.length === 0 && (
+              {visibleOrders.length === 0 && (
                 <tr>
                   <td colSpan={10} className="p-5 text-center text-muted-foreground text-base">
-                    No orders for {formatDDMMYYYY(selectedDate)}
+                    {emptyMessage}
                   </td>
                 </tr>
               )}
@@ -2527,8 +2650,16 @@ function PrintSheet({
   orders: Order[];
   items: OrderItem[];
 }) {
-  const blocks = Array.from(new Set(orders.map((o) => o.block_name))).sort();
-  const grandTotal = Math.round(orders.reduce((s, o) => s + Number(o.total), 0));
+  // One sheet, two clearly separated sections: money already collected online
+  // is not money to collect at the door, so whoever delivers should never have
+  // to work out which is which. Empty sections are dropped rather than printed
+  // as a header over nothing.
+  const { online, cash } = splitByPayment(orders);
+  const sections = [
+    { heading: "ONLINE PAID", note: "already settled", rows: online },
+    { heading: "CASH ON DELIVERY", note: "collect on delivery", rows: cash },
+  ].filter((s) => s.rows.length > 0);
+  const grandTotal = sumOf(orders);
 
   return (
     <div
@@ -2543,83 +2674,105 @@ function PrintSheet({
             <span className="block text-sm font-medium">Mutton & Chicken</span>
           </h1>
           <p className="mt-1 text-xs text-gray-500">
-            Fresh from the Village, Straight to Your Home â€” 9030901233
+            Fresh from the Village, Straight to Your Home &mdash; 9030901233
           </p>
           <p className="mt-1 text-sm font-bold">{title}</p>
           <p className="text-[10px] text-gray-600">Printed: {new Date().toLocaleString()}</p>
         </div>
       </div>
 
-      {blocks.length === 0 && <p>No orders.</p>}
+      {sections.length === 0 && <p>No orders.</p>}
 
-      {blocks.map((blockName) => {
-        const blockOrders = orders.filter((o) => o.block_name === blockName);
-        const blockTotal = Math.round(blockOrders.reduce((s, o) => s + Number(o.total), 0));
-        return (
-          <div key={blockName} className="mb-5 avoid-break">
-            <h2 className="mb-1.5 border-b-2 border-black px-2 py-0.5 text-sm font-bold bg-gray-100">
-              Block {blockName} &mdash; {blockOrders.length} order
-              {blockOrders.length !== 1 ? "s" : ""}
-            </h2>
-            {blockOrders.map((o) => {
-              const oItems = items.filter((i) => i.order_id === o.id);
-              const showAlt = o.alt_phone && o.alt_phone !== o.phone;
+      {sections.map((section) => (
+        <div key={section.heading} className="mb-6">
+          <div className="mb-2 flex items-baseline justify-between gap-2 border-2 border-black bg-black px-2 py-1 text-sm font-bold text-white">
+            <span>
+              {section.heading}
+              <span className="ml-2 font-normal">({section.note})</span>
+            </span>
+            <span className="whitespace-nowrap">
+              {section.rows.length} order{section.rows.length !== 1 ? "s" : ""} &mdash; INR{" "}
+              {sumOf(section.rows)}
+            </span>
+          </div>
+
+          {Array.from(new Set(section.rows.map((o) => o.block_name)))
+            .sort()
+            .map((blockName) => {
+              const blockOrders = section.rows.filter((o) => o.block_name === blockName);
+              const blockTotal = sumOf(blockOrders);
               return (
-                <div
-                  key={o.id}
-                  className="mb-3 avoid-break border border-gray-400 p-2 text-xs"
-                  style={{ borderRadius: 0 }}
-                >
-                  <div className="flex items-baseline justify-between gap-2 border-b border-gray-300 pb-1 font-semibold">
-                    <span className="truncate">
-                      {o.order_number} &mdash; {o.customer_name}, {o.flat_no || "-"}
-                    </span>
-                    <span className="whitespace-nowrap text-[10px] text-gray-600">
-                      {o.phone}
-                      {showAlt ? ` / ${o.alt_phone}` : ""}
-                    </span>
-                  </div>
-                  {o.packing_note && (
-                    <div className="mt-1 px-1.5 py-0.5 text-[10px] font-semibold border border-gray-400 inline-block">
-                      Note: {o.packing_note}
-                    </div>
-                  )}
-                  <table className="mt-1.5 w-full border-collapse">
-                    <thead>
-                      <tr className="border-b border-gray-400 text-[10px] text-gray-600">
-                        <th className="py-0.5 text-left w-[60%]">Item</th>
-                        <th className="py-0.5 text-center w-[20%]">Qty</th>
-                        <th className="py-0.5 text-right w-[20%]">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {oItems.map((it) => {
-                        const lineAmt = Math.round(Number(it.price) * Number(it.quantity));
-                        const qtyDisplay = it.unit + " x" + it.quantity;
-                        return (
-                          <tr key={it.id} className="border-b border-gray-200">
-                            <td className="py-0.5">{it.product_name}</td>
-                            <td className="py-0.5 text-center">{qtyDisplay}</td>
-                            <td className="py-0.5 text-right">INR {lineAmt}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                  <div className="mt-0.5 flex justify-between border-t-2 border-black pt-0.5 font-bold text-xs">
-                    <span>Total</span>
-                    <span>INR {Math.round(Number(o.total))}</span>
+                <div key={blockName} className="mb-5 avoid-break">
+                  <h2 className="mb-1.5 border-b-2 border-black px-2 py-0.5 text-sm font-bold bg-gray-100">
+                    Block {blockName} &mdash; {blockOrders.length} order
+                    {blockOrders.length !== 1 ? "s" : ""}
+                  </h2>
+                  {blockOrders.map((o) => {
+                    const oItems = items.filter((i) => i.order_id === o.id);
+                    const showAlt = o.alt_phone && o.alt_phone !== o.phone;
+                    return (
+                      <div
+                        key={o.id}
+                        className="mb-3 avoid-break border border-gray-400 p-2 text-xs"
+                        style={{ borderRadius: 0 }}
+                      >
+                        <div className="flex items-baseline justify-between gap-2 border-b border-gray-300 pb-1 font-semibold">
+                          <span className="truncate">
+                            {o.order_number} &mdash; {o.customer_name}, {o.flat_no || "-"}
+                          </span>
+                          <span className="whitespace-nowrap text-[10px] text-gray-600">
+                            {o.phone}
+                            {showAlt ? ` / ${o.alt_phone}` : ""}
+                          </span>
+                        </div>
+                        {o.packing_note && (
+                          <div className="mt-1 px-1.5 py-0.5 text-[10px] font-semibold border border-gray-400 inline-block">
+                            Note: {o.packing_note}
+                          </div>
+                        )}
+                        <table className="mt-1.5 w-full border-collapse">
+                          <thead>
+                            <tr className="border-b border-gray-400 text-[10px] text-gray-600">
+                              <th className="py-0.5 text-left w-[60%]">Item</th>
+                              <th className="py-0.5 text-center w-[20%]">Qty</th>
+                              <th className="py-0.5 text-right w-[20%]">Amount</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {oItems.map((it) => {
+                              const lineAmt = Math.round(Number(it.price) * Number(it.quantity));
+                              const qtyDisplay = it.unit + " x" + it.quantity;
+                              return (
+                                <tr key={it.id} className="border-b border-gray-200">
+                                  <td className="py-0.5">{it.product_name}</td>
+                                  <td className="py-0.5 text-center">{qtyDisplay}</td>
+                                  <td className="py-0.5 text-right">INR {lineAmt}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                        <div className="mt-0.5 flex justify-between border-t-2 border-black pt-0.5 font-bold text-xs">
+                          <span>Total</span>
+                          <span>INR {Math.round(Number(o.total))}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div className="flex justify-between border-t-2 border-black px-2 py-0.5 text-xs font-bold">
+                    <span>Block {blockName} Subtotal</span>
+                    <span>INR {blockTotal}</span>
                   </div>
                 </div>
               );
             })}
-            <div className="flex justify-between border-t-2 border-black px-2 py-0.5 text-xs font-bold">
-              <span>Block {blockName} Subtotal</span>
-              <span>INR {blockTotal}</span>
-            </div>
+
+          <div className="flex justify-between border-t-2 border-black px-2 py-0.5 text-xs font-bold">
+            <span>{section.heading} SUBTOTAL</span>
+            <span>INR {sumOf(section.rows)}</span>
           </div>
-        );
-      })}
+        </div>
+      ))}
       <div className="flex justify-between border-t-4 border-double border-black px-2 py-1 text-sm font-bold">
         <span>
           GRAND TOTAL &mdash; {orders.length} order{orders.length !== 1 ? "s" : ""}
@@ -2641,17 +2794,63 @@ function ThermalSheet({
   items: OrderItem[];
   groupByBlock: boolean;
 }) {
-  const blocks = groupByBlock
-    ? Array.from(new Set(orders.map((o) => o.block_name))).sort()
-    : [null];
+  const { online, cash } = splitByPayment(orders);
+  const sections = [
+    { heading: "ONLINE PAID", rows: online },
+    { heading: "CASH ON DELIVERY", rows: cash },
+  ].filter((s) => s.rows.length > 0);
+
+  // Flatten sections into one list of block groups so every receipt keeps the
+  // exact shape it had before; each group remembers which pile it belongs to,
+  // and the first group of each pile carries a separator slip when both are
+  // printed, so two stacks of paper can never be mixed up.
+  const groups = sections.flatMap((section, si) => {
+    const blockNames = groupByBlock
+      ? Array.from(new Set(section.rows.map((o) => o.block_name))).sort()
+      : [null];
+    return blockNames.map((blockName, bi) => ({
+      key: `${si}-${blockName ?? "all"}`,
+      blockName,
+      blocks: blockNames,
+      section: section.heading,
+      banner: sections.length > 1 && bi === 0 ? section : null,
+      rows: blockName ? section.rows.filter((o) => o.block_name === blockName) : section.rows,
+    }));
+  });
 
   return (
     <div className="thermal-only">
-      {blocks.map((blockName) => {
-        const bOrders = blockName ? orders.filter((o) => o.block_name === blockName) : orders;
-        const bTotal = Math.round(bOrders.reduce((s, o) => s + Number(o.total), 0));
+      {groups.map((group) => {
+        const { rows: bOrders, blockName } = group;
+        const bTotal = sumOf(bOrders);
         return (
-          <div key={blockName ?? "all"}>
+          <div key={group.key}>
+            {group.banner && (
+              <div className="thermal-page">
+                <div className="thermal-receipt">
+                  <div style={{ textAlign: "center" }}>
+                    <img src="/MM.jpeg" alt="Logo" style={{ height: 48, margin: "0 auto" }} />
+                  </div>
+                  <div
+                    style={{
+                      textAlign: "center",
+                      fontWeight: 800,
+                      fontSize: 15,
+                      letterSpacing: 1,
+                      marginTop: "2mm",
+                    }}
+                  >
+                    {group.banner.heading}
+                  </div>
+                  <div style={{ textAlign: "center", fontSize: 11, marginTop: "1mm" }}>
+                    {group.banner.rows.length} orders &mdash; INR {sumOf(group.banner.rows)}
+                  </div>
+                  <div style={{ textAlign: "center", fontSize: 10, marginTop: "1mm" }}>
+                    {title}
+                  </div>
+                </div>
+              </div>
+            )}
             {/* Each order gets its own full receipt */}
             {bOrders.map((o, idx) => {
               const oItems = items.filter((i) => i.order_id === o.id);
@@ -2766,7 +2965,7 @@ function ThermalSheet({
               );
             })}
             {/* Block summary page */}
-            {blocks.length > 1 && bOrders.length > 1 && (
+            {group.blocks.length > 1 && bOrders.length > 1 && (
               <div className="thermal-page">
                 <div className="thermal-receipt">
                   <div style={{ textAlign: "center" }}>
@@ -2783,21 +2982,21 @@ function ThermalSheet({
                   </div>
                   <div className="divider-solid" />
                   <div style={{ textAlign: "center", fontWeight: 800, fontSize: 13 }}>
-                    {title} â€” {blockName ? `Block ${blockName}` : ""}
+                    {group.section} &mdash; {blockName ? `Block ${blockName}` : "ALL BLOCKS"}
                   </div>
                   <div style={{ fontSize: 11 }}>Orders: {bOrders.length}</div>
                   <div className="divider-solid" />
                   {bOrders.map((o) => (
                     <div key={o.id} className="row" style={{ fontSize: 11, marginBottom: "0.5mm" }}>
                       <span>
-                        {o.customer_name} â€” {o.order_number}
+                        {o.customer_name} &mdash; {o.order_number}
                       </span>
                       <span>INR {Math.round(Number(o.total))}</span>
                     </div>
                   ))}
                   <div className="divider-solid" />
                   <div className="row" style={{ fontWeight: 800, fontSize: 13 }}>
-                    <span>{blockName ? `Block ${blockName}` : "GRAND"} TOTAL</span>
+                    <span>{blockName ? `Block ${blockName}` : group.section} TOTAL</span>
                     <span>INR {bTotal}</span>
                   </div>
                 </div>
