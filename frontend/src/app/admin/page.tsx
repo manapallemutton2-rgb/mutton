@@ -1,7 +1,7 @@
 "use client";
 
 import { useNavigate } from "@/lib/router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Printer,
@@ -896,6 +896,35 @@ function isSameDay(isoDate: string, timestamp: string): boolean {
   return d.toDateString() === new Date(y, m - 1, dd).toDateString();
 }
 
+/** Local YYYY-MM-DD. toISOString() is UTC and would shift evening orders back a day. */
+function toISODate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/** Inverse of toISODate; null when the string is empty or malformed. */
+function parseISODate(iso: string): Date | null {
+  if (!iso) return null;
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return null;
+  const date = new Date(y, m - 1, d);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Tally orders per local day, keyed by YYYY-MM-DD. */
+function countOrdersByDay(orders: Order[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const o of orders) {
+    const key = toISODate(new Date(o.created_at));
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+const EMPTY_COUNTS = new Map<string, number>();
+
 function DateCalendarPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -933,6 +962,128 @@ function DateCalendarPicker({ value, onChange }: { value: string; onChange: (v: 
         aria-label="Select date"
         className="absolute inset-0 z-10 h-full w-full cursor-pointer appearance-none bg-transparent text-transparent caret-transparent outline-none [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
       />
+    </div>
+  );
+}
+
+/**
+ * Month grid calendar with the day's order count printed on it.
+ *
+ * The native date field above is fine for one-off input, but the order views
+ * are really about *which day was busy*, so the tally belongs on the day
+ * itself: a day with orders is shaded and numbered, an empty day is not.
+ *
+ * Sunday-first, like a wall calendar. `counts` is keyed by local YYYY-MM-DD
+ * (see toISODate) and is optional so the calendar still works without data.
+ */
+function MonthCalendar({
+  value,
+  onChange,
+  counts = EMPTY_COUNTS,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  counts?: ReadonlyMap<string, number>;
+}) {
+  const initial = parseISODate(value) ?? new Date();
+  const [view, setView] = useState(() => new Date(initial.getFullYear(), initial.getMonth(), 1));
+
+  const todayISO = toISODate(new Date());
+  const firstWeekday = new Date(view.getFullYear(), view.getMonth(), 1).getDay();
+  const daysInMonth = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+  const monthLabel = view.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  const selectedCount = value ? counts.get(value) ?? 0 : 0;
+
+  const shift = (delta: number) =>
+    setView((v) => new Date(v.getFullYear(), v.getMonth() + delta, 1));
+
+  return (
+    <div className="rounded-2xl border-2 border-primary/50 bg-card p-3 shadow-sm sm:p-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => shift(-1)}
+          aria-label="Previous month"
+          className="rounded-lg p-2 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        >
+          <ChevronLeft className="h-5 w-5" />
+        </button>
+        <div className="flex items-center gap-2 text-base font-bold sm:text-lg">
+          <Calendar className="h-5 w-5 text-primary" aria-hidden="true" />
+          {monthLabel}
+        </div>
+        <button
+          type="button"
+          onClick={() => shift(1)}
+          aria-label="Next month"
+          className="rounded-lg p-2 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+        >
+          <ChevronRight className="h-5 w-5" />
+        </button>
+      </div>
+
+      <div
+        aria-hidden="true"
+        className="mb-1 grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-muted-foreground sm:text-xs"
+      >
+        {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
+          <div key={`${d}-${i}`}>{d}</div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-7 gap-1">
+        {Array.from({ length: firstWeekday }, (_, i) => (
+          <div key={`blank-${i}`} />
+        ))}
+        {Array.from({ length: daysInMonth }, (_, i) => {
+          const day = i + 1;
+          const iso = `${view.getFullYear()}-${String(view.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+          const count = counts.get(iso) ?? 0;
+          const isSelected = iso === value;
+          const isToday = iso === todayISO;
+          return (
+            <button
+              key={iso}
+              type="button"
+              onClick={() => onChange(iso)}
+              aria-pressed={isSelected}
+              aria-label={`${day} ${monthLabel}${count ? `, ${count} orders` : ", no orders"}`}
+              className={[
+                "flex aspect-square flex-col items-center justify-center rounded-lg border text-sm transition",
+                isSelected
+                  ? "border-primary bg-primary font-bold text-primary-foreground"
+                  : isToday
+                    ? "border-primary/60 bg-primary/10 font-semibold text-foreground"
+                    : count > 0
+                      ? "border-transparent bg-muted/60 text-foreground hover:border-primary/40"
+                      : "border-transparent text-muted-foreground hover:bg-muted",
+              ].join(" ")}
+            >
+              <span className="leading-none">{day}</span>
+              {/* Always render the second line so every cell lines up, even when
+                  there is no count to show. */}
+              <span
+                className={[
+                  "mt-0.5 text-[10px] leading-none",
+                  isSelected
+                    ? "text-primary-foreground/90"
+                    : count > 0
+                      ? "text-primary"
+                      : "text-transparent",
+                ].join(" ")}
+              >
+                {count > 0 ? count : "0"}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <p className="mt-2 text-center text-[11px] text-muted-foreground" aria-live="polite">
+        {value
+          ? `${formatDDMMYYYY(value)} — ${selectedCount} order${selectedCount === 1 ? "" : "s"}`
+          : "Pick a day"}
+      </p>
     </div>
   );
 }
@@ -1861,6 +2012,19 @@ function OrdersTab() {
     : [];
   const blocks = Array.from(new Set(communityOrders.map((o) => o.block_name))).sort();
 
+  // The calendar tallies cover EVERY date, not just the selected one — that is
+  // the point of printing them: an empty day has to look empty before it is
+  // clicked. The community dialog gets its own tally so its calendar shows
+  // which days *this* community had orders.
+  const orderCounts = useMemo(() => countOrdersByDay(allOrders), [allOrders]);
+  const communityCounts = useMemo(
+    () =>
+      selectedCommunity
+        ? countOrdersByDay(allOrders.filter((o) => o.community_name === selectedCommunity.name))
+        : EMPTY_COUNTS,
+    [allOrders, selectedCommunity],
+  );
+
   const totalPages = Math.ceil(dateFilteredOrders.length / ORDERS_PER_PAGE);
   const currentPage = Math.min(page, Math.max(0, totalPages - 1));
   const paginatedOrders = dateFilteredOrders.slice(
@@ -1976,12 +2140,13 @@ function OrdersTab() {
                 calendar further down the page, so the dialog, the order list
                 and the printed sheet can never disagree about the date. */}
             <div className="mb-4">
-              <DateCalendarPicker
+              <MonthCalendar
                 value={selectedDate}
                 onChange={(v) => {
                   setSelectedDate(v);
                   setPage(0);
                 }}
+                counts={communityCounts}
               />
             </div>
 
@@ -2151,12 +2316,13 @@ function OrdersTab() {
 
       <div className="no-print mt-8">
         <div className="mb-4">
-          <DateCalendarPicker
+          <MonthCalendar
             value={selectedDate}
             onChange={(v) => {
               setSelectedDate(v);
               setPage(0);
             }}
+            counts={orderCounts}
           />
         </div>
         <div className="no-print mb-4 flex items-center justify-between">
