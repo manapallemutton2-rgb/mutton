@@ -2,26 +2,25 @@
 
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Flame, Trophy, X } from "lucide-react";
+import { CheckCircle, X } from "lucide-react";
 import { getBestSellers, getWeekSpecials, type ProductRow } from "@/lib/api";
 import { useNavigate } from "@/lib/router";
+import { addToCart, getCart } from "@/lib/cart";
+import { getCategorySizeOptions } from "@/lib/product-sizes";
+import { useSettings } from "@/lib/use-settings";
 
-function Thumb({
+function Img({
   product,
-  variant,
+  className,
 }: {
   product: ProductRow;
-  variant: "best" | "week";
+  className: string;
 }) {
   const [broken, setBroken] = useState(false);
-  const gradient =
-    variant === "best"
-      ? "from-amber-400 to-orange-500"
-      : "from-red-500 to-orange-500";
   if (!product.image_url || broken) {
     return (
       <div
-        className={`flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${gradient} text-2xl font-extrabold text-white shadow-sm`}
+        className={`flex items-center justify-center bg-neutral-200 text-2xl font-bold text-neutral-500 ${className}`}
       >
         {product.name.charAt(0).toUpperCase()}
       </div>
@@ -33,27 +32,66 @@ function Thumb({
       alt={product.name}
       loading="lazy"
       onError={() => setBroken(true)}
-      className="h-[72px] w-[72px] shrink-0 rounded-2xl object-cover shadow-sm"
+      className={`object-cover ${className}`}
     />
   );
 }
 
-const RANK_STYLES = [
-  "bg-gradient-to-br from-amber-300 to-amber-500 text-amber-950 ring-amber-200",
-  "bg-gradient-to-br from-slate-200 to-slate-400 text-slate-800 ring-slate-100",
-  "bg-gradient-to-br from-amber-600 to-amber-800 text-white ring-amber-500",
-];
+function QuickAddCard({
+  product,
+  ordersOpen,
+  added,
+  onAdd,
+}: {
+  product: ProductRow;
+  ordersOpen: boolean;
+  added: boolean;
+  onAdd: (p: ProductRow) => void;
+}) {
+  const inCart = getCart()
+    .filter((c) => c.product_id === product.id)
+    .reduce((s, c) => s + c.quantity, 0);
+  const outOfStock =
+    product.stock == null ? false : inCart >= Number(product.stock);
+  return (
+    <div className="overflow-hidden rounded-lg border bg-white dark:bg-background">
+      <Img product={product} className="aspect-square w-full" />
+      <div className="p-2">
+        <p className="min-h-8 text-xs font-medium leading-tight [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
+          {product.name}
+        </p>
+        <p className="mt-1 text-sm font-bold">
+          INR {Math.round(Number(product.price))}
+          <span className="ml-1 text-xs font-normal text-neutral-500">
+            per {product.unit}
+          </span>
+        </p>
+        <button
+          onClick={() => onAdd(product)}
+          disabled={!ordersOpen || outOfStock}
+          className="mt-2 w-full rounded bg-[#145B42] py-1.5 text-[11px] font-bold uppercase tracking-wide text-white transition hover:bg-[#0e4634] active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-500"
+        >
+          {added ? "Added ✓" : outOfStock ? "Out of stock" : ordersOpen ? "Add to Basket" : "Closed"}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 /**
- * Best Sellers (+ Week Specials) popup on the shop page. Shown on every
- * shop visit (by design); the admin poster popup renders underneath it,
- * so closing this one reveals the posters. Tapping a product opens its
- * category page. A product picked for both lists appears only under
- * Best Sellers here — never twice in the same popup.
+ * Classic e-commerce confirmation-style popup on the shop page: the #1
+ * best seller in a green banner, then Best Sellers and Week Specials as
+ * simple product cards with quick add-to-basket. Shown on every shop
+ * visit (by design); the admin poster popup renders underneath it, so
+ * closing this one reveals the posters. A product picked for both lists
+ * appears only under Best Sellers — never twice in the same popup.
  */
 export function BestSellersPopup() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(true);
+  const [addedId, setAddedId] = useState("");
+  const { data: settings = {} } = useSettings();
+  const ordersOpen = settings.orders_open !== "false";
   const { data: products = [] } = useQuery({
     queryKey: ["products", "best"],
     queryFn: () => getBestSellers(),
@@ -76,135 +114,122 @@ export function BestSellersPopup() {
 
   const bestIds = new Set(products.map((p) => p.id));
   const visibleWeekSpecials = weekSpecials.filter((p) => !bestIds.has(p.id));
+  const featured = products[0] ?? visibleWeekSpecials[0];
+  const restBest = products.slice(1);
 
-  if (!open || (products.length === 0 && visibleWeekSpecials.length === 0)) return null;
+  if (!open || !featured) return null;
 
-  const goToProduct = (p: ProductRow) =>
-    navigate({ to: "/shop/$category", params: { category: p.category } });
+  const quickAdd = (p: ProductRow) => {
+    if (!ordersOpen) return;
+    const sizes =
+      p.unit === "kg"
+        ? getCategorySizeOptions(p.category, p.name)
+        : [{ label: p.unit, multiplier: 1 }];
+    const size = sizes[0];
+    const price = Math.round(Number(p.price) * (p.unit === "kg" ? size.multiplier : 1));
+    addToCart({ product_id: p.id, name: p.name, unit: size.label, price }, 1);
+    setAddedId(p.id);
+    setTimeout(() => setAddedId(""), 1500);
+  };
+
+  const cardGridCls = (n: number) =>
+    n === 2 ? "grid grid-cols-2 gap-3" : "grid grid-cols-3 gap-3";
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
       onClick={() => setOpen(false)}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Best sellers and week specials"
-        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-[#FFF9EE] shadow-2xl dark:bg-card sm:rounded-3xl"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-lg bg-white shadow-xl dark:bg-card sm:rounded-lg"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Brand-green header with soft decorative circles */}
-        <div className="relative overflow-hidden bg-[#145B42] px-5 py-5 text-white">
-          <div className="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-white/10" />
-          <div className="pointer-events-none absolute -bottom-12 right-16 h-24 w-24 rounded-full bg-amber-400/20" />
-          <div className="relative flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400 text-amber-950 shadow-md">
-                <Trophy className="h-6 w-6" />
+        {/* Featured product banner */}
+        <div className="relative flex gap-4 bg-[#145B42] p-4 text-white">
+          <Img product={featured} className="h-24 w-24 shrink-0 rounded-md" />
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-1.5 text-sm font-semibold text-emerald-200">
+              <CheckCircle className="h-4 w-4 text-emerald-300" />
+              {products.length > 0 ? "Best Seller" : "Week Special"}
+            </p>
+            <h2 className="mt-1 text-base font-bold uppercase leading-snug [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
+              {featured.name}
+            </h2>
+            <p className="mt-1 text-lg font-extrabold">
+              INR {Math.round(Number(featured.price))}
+              <span className="ml-1 text-sm font-normal text-white/75">
+                per {featured.unit}
               </span>
-              <div>
-                <h2 className="text-xl font-extrabold leading-tight">Best Sellers</h2>
-                <p className="text-sm text-emerald-100/85">
-                  Top favourites of our customers
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => setOpen(false)}
-              aria-label="Close"
-              className="rounded-full bg-white/15 p-1.5 text-white transition hover:bg-white/25"
-            >
-              <X className="h-5 w-5" />
-            </button>
+            </p>
           </div>
+          <button
+            onClick={() => setOpen(false)}
+            aria-label="Close"
+            className="absolute right-3 top-3 rounded-full p-1 text-white/80 transition hover:bg-white/15 hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
 
-        <div className="space-y-3 p-4">
-          {products.map((p, i) => (
-            <button
-              key={p.id}
-              onClick={() => goToProduct(p)}
-              className="flex w-full items-center gap-3 rounded-2xl border-2 border-amber-200 bg-white p-3 text-left shadow-sm transition hover:border-amber-400 hover:shadow-md active:scale-[0.99] dark:border-amber-900 dark:bg-background"
-            >
-              <span
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-base font-extrabold shadow-sm ring-2 ${RANK_STYLES[i] ?? "bg-primary/10 text-primary ring-primary/10"}`}
-              >
-                {i + 1}
-              </span>
-              <Thumb product={p} variant="best" />
-              <span className="min-w-0 flex-1">
-                <span className="block text-[15px] font-bold leading-snug [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
-                  {p.name}
-                </span>
-                <span className="mt-0.5 block text-base font-extrabold text-[#145B42] dark:text-emerald-400">
-                  INR {Math.round(Number(p.price))}
-                  <span className="ml-1 text-sm font-medium text-muted-foreground">
-                    per {p.unit}
-                  </span>
-                </span>
-              </span>
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-                <ChevronRight className="h-5 w-5" />
-              </span>
-            </button>
-          ))}
+        {/* Action buttons */}
+        <div className="flex gap-3 px-4 pt-4">
+          <button
+            onClick={() => setOpen(false)}
+            className="flex-1 rounded bg-neutral-400 py-2.5 text-sm font-bold uppercase tracking-wide text-white transition hover:bg-neutral-500 active:scale-[0.98]"
+          >
+            Continue Shopping
+          </button>
+          <button
+            onClick={() => navigate({ to: "/cart" })}
+            className="flex-1 rounded bg-[#145B42] py-2.5 text-sm font-bold uppercase tracking-wide text-white transition hover:bg-[#0e4634] active:scale-[0.98]"
+          >
+            Go to Checkout
+          </button>
         </div>
 
-        {visibleWeekSpecials.length > 0 && (
-          <div className="border-t-2 border-dashed border-red-200 px-4 pb-2 pt-4 dark:border-red-950">
-            <h3 className="mb-3 flex items-center gap-2 text-base font-extrabold text-red-600">
-              <Flame className="h-5 w-5" /> Week Specials
+        {/* Remaining best sellers */}
+        {restBest.length > 0 && (
+          <div className="px-4 pt-5">
+            <h3 className="mb-3 text-sm font-semibold text-neutral-500">
+              Best Sellers
             </h3>
-            <div className="grid grid-cols-3 gap-2">
-              {visibleWeekSpecials.slice(0, 3).map((p) => (
-                <button
+            <div className={cardGridCls(restBest.length)}>
+              {restBest.slice(0, 3).map((p) => (
+                <QuickAddCard
                   key={p.id}
-                  onClick={() => goToProduct(p)}
-                  className="relative rounded-2xl border border-red-200 bg-white p-2 text-left shadow-sm transition hover:border-red-400 hover:shadow active:scale-[0.98] dark:border-red-900 dark:bg-background"
-                >
-                  <span className="absolute -top-2 right-2 z-10 rounded-full bg-red-600 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-white shadow">
-                    Special
-                  </span>
-                  <span className="block h-16 overflow-hidden rounded-xl">
-                    <MiniThumb product={p} />
-                  </span>
-                  <span className="mt-1.5 block text-xs font-semibold leading-tight [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
-                    {p.name}
-                  </span>
-                  <span className="mt-0.5 block text-sm font-extrabold text-[#145B42] dark:text-emerald-400">
-                    INR {Math.round(Number(p.price))}
-                  </span>
-                </button>
+                  product={p}
+                  ordersOpen={ordersOpen}
+                  added={addedId === p.id}
+                  onAdd={quickAdd}
+                />
               ))}
             </div>
           </div>
         )}
 
-        <p className="px-4 pb-4 pt-2 text-center text-xs text-muted-foreground">
-          Tap a product to see it in its category
-        </p>
+        {/* Week specials */}
+        {visibleWeekSpecials.length > 0 && (
+          <div className="px-4 pb-5 pt-5">
+            <h3 className="mb-3 text-sm font-semibold text-neutral-500">
+              Week Specials
+            </h3>
+            <div className={cardGridCls(Math.min(visibleWeekSpecials.length, 3))}>
+              {visibleWeekSpecials.slice(0, 3).map((p) => (
+                <QuickAddCard
+                  key={p.id}
+                  product={p}
+                  ordersOpen={ordersOpen}
+                  added={addedId === p.id}
+                  onAdd={quickAdd}
+                />
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
-  );
-}
-
-function MiniThumb({ product }: { product: ProductRow }) {
-  const [broken, setBroken] = useState(false);
-  if (!product.image_url || broken) {
-    return (
-      <span className="flex h-16 w-full items-center justify-center rounded-xl bg-gradient-to-br from-red-500 to-orange-500 text-xl font-extrabold text-white">
-        {product.name.charAt(0).toUpperCase()}
-      </span>
-    );
-  }
-  return (
-    <img
-      src={product.image_url}
-      alt={product.name}
-      loading="lazy"
-      onError={() => setBroken(true)}
-      className="h-16 w-full rounded-xl object-cover"
-    />
   );
 }
