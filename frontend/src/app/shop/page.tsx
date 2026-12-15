@@ -186,6 +186,10 @@ export default function ShopPage() {
     queryFn: () => getWeekSpecials(),
     staleTime: 60_000,
   });
+  // A product picked for both lists shows once, under Best Sellers.
+  const visibleWeekSpecials = weekSpecials.filter(
+    (p) => !bestSellers.some((b) => b.id === p.id),
+  );
 
   const allSlugs = Array.from(
     new Set([
@@ -576,7 +580,7 @@ export default function ShopPage() {
             </div>
           </section>
         )}
-        {weekSpecials.length > 0 && (
+        {visibleWeekSpecials.length > 0 && (
           <section className="mt-8">
             <h2 className="mb-3 flex items-center gap-2 text-lg font-extrabold text-foreground sm:text-xl">
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-red-600 text-white">
@@ -585,7 +589,7 @@ export default function ShopPage() {
               Week Specials
             </h2>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {weekSpecials.map((p) => (
+              {visibleWeekSpecials.map((p) => (
                 <div key={p.id} className="relative">
                   <span className="absolute left-2 top-2 z-10 rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-white shadow-md">
                     Week Special
