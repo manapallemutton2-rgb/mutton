@@ -314,11 +314,17 @@ def main() -> int:
         by_phone = {r.get("phone"): r for r in cust.get("rows", [])}
         buyer = by_phone.get("9812345670") or {}
         nonbuyer = by_phone.get("9000000001") or {}
+        # NB: `order_count or -1` would turn a real 0 into -1 (0 is falsy)
+        # and fail a correct response — compare against None explicitly.
+        buyer_count = buyer.get("order_count")
+        nonbuyer_count = nonbuyer.get("order_count")
         check(
             "customers lists everyone with order counts",
             res.status_code == 200
-            and int(buyer.get("order_count") or 0) >= 1
-            and int(nonbuyer.get("order_count") or -1) == 0,
+            and buyer_count is not None
+            and int(buyer_count) >= 1
+            and nonbuyer_count is not None
+            and int(nonbuyer_count) == 0,
             f"{res.status_code} buyer={buyer} nonbuyer={nonbuyer}",
         )
 
