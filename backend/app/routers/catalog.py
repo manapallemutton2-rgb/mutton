@@ -16,7 +16,7 @@ from ..ratelimit import client_key
 router = APIRouter(prefix="/api", tags=["catalog"])
 
 PRODUCT_COLUMNS = (
-    "id, name, unit, price, image_url, active, stock, category, "
+    "id, name, unit, price, image_url, images, active, stock, category, "
     "subcategory, priority, description, created_at"
 )
 

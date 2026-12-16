@@ -16,12 +16,16 @@ Changes vs the Supabase version:
 from __future__ import annotations
 
 import base64
+import io
+import json
 import logging
 import re
 import secrets
 from datetime import datetime as _datetime
 from pathlib import Path
 from typing import Any
+
+from PIL import Image, ImageOps
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -141,6 +145,20 @@ def _image_url_or_none(value: Any) -> str | None:
     if not (value.startswith("/") or value.startswith("https://")):
         raise RuntimeError("Invalid image URL")
     return value
+
+
+def _clean_images(value: Any) -> list[str] | None:
+    """Validate an optional product gallery (max 3 URLs). None = absent."""
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) > 3:
+        raise RuntimeError("Up to 3 product images allowed")
+    cleaned: list[str] = []
+    for item in value:
+        url = _image_url_or_none(item)
+        if url:
+            cleaned.append(url)
+    return cleaned
 
 
 async def _run(coro) -> Any:
@@ -296,9 +314,13 @@ async def update_product(payload: dict) -> dict:
         updates["active"] = active
     if "image_url" in updates:
         updates["image_url"] = _image_url_or_none(updates["image_url"])
+    if "images" in updates:
+        picked = _clean_images(updates["images"])
+        updates["images"] = json.dumps(picked or [])
+        updates["image_url"] = picked[0] if picked else None
 
     allowed_columns = {
-        "name", "unit", "price", "image_url", "active", "stock",
+        "name", "unit", "price", "image_url", "images", "active", "stock",
         "category", "subcategory", "priority", "description",
     }
     updates = {k: v for k, v in updates.items() if k in allowed_columns}
@@ -384,18 +406,31 @@ async def insert_product(payload: dict) -> dict:
             )
             priority = int(maximum or 0) + 1
 
+    picked_images = _clean_images(payload.get("images"))
+    primary_image = (
+        picked_images[0]
+        if picked_images
+        else _image_url_or_none(payload.get("image_url"))
+    )
+    stored_images = (
+        picked_images
+        if picked_images is not None
+        else ([primary_image] if primary_image else [])
+    )
+
     await _run(
         db.execute(
             """
             INSERT INTO products
-              (name, unit, price, image_url, stock, active, category,
+              (name, unit, price, image_url, images, stock, active, category,
                subcategory, priority, description)
-            VALUES ($1, $2, $3, $4, $5, TRUE, $6, $7, $8, $9)
+            VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, $8, $9, $10)
             """,
             name,
             unit,
             price,
-            _image_url_or_none(payload.get("image_url")),
+            primary_image,
+            json.dumps(stored_images),
             stock,
             category,
             _clean(payload.get("subcategory"))[:80] or None,
@@ -432,6 +467,25 @@ async def delete_storage_image(payload: dict) -> dict:
     return {"success": True}
 
 
+def _optimize_image(content: bytes, content_type: str) -> tuple[bytes, str]:
+    """Cap image size for fast page loads. Undecodable or animated
+    images pass through untouched (magic-byte check already ran)."""
+    try:
+        img = Image.open(io.BytesIO(content))
+        if getattr(img, "is_animated", False):
+            return content, content_type
+        img = ImageOps.exif_transpose(img)
+    except Exception:
+        return content, content_type
+    img.thumbnail((1200, 1200), Image.LANCZOS)
+    buf = io.BytesIO()
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        img.convert("RGBA").save(buf, format="PNG", optimize=True)
+        return buf.getvalue(), "image/png"
+    img.convert("RGB").save(buf, format="JPEG", quality=80, optimize=True, progressive=True)
+    return buf.getvalue(), "image/jpeg"
+
+
 @router.post("/images/upload")
 async def upload_image(payload: dict) -> dict:
     file_name = payload.get("fileName")
@@ -454,6 +508,11 @@ async def upload_image(payload: dict) -> dict:
     # Cheap magic-byte check — the declared content type is client-controlled.
     if not _looks_like_image(content, content_type):
         raise RuntimeError("File contents do not match the declared image type")
+
+    # Limit big phone photos so the shop loads fast: resize to a 1200px
+    # longest side and re-encode (JPEG q80; PNG kept when it has alpha).
+    # EXIF is dropped by re-encoding, which also strips location data.
+    content, content_type = _optimize_image(content, content_type)
 
     # Build the stored name ourselves. The caller's extension is discarded:
     # nginx serves /media/ with the type implied by the extension, so a client
@@ -1024,7 +1083,7 @@ async def admin_list_products() -> list[dict]:
     """
     return await db.fetch(
         """
-        SELECT id, name, unit, price, image_url, active, stock, category,
+        SELECT id, name, unit, price, image_url, images, active, stock, category,
                subcategory, priority, description, created_at
           FROM products
          ORDER BY name ASC

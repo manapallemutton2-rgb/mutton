@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS products (
   unit TEXT NOT NULL DEFAULT 'kg',
   price NUMERIC(10,2) NOT NULL,
   image_url TEXT,
+  images TEXT,
   active BOOLEAN NOT NULL DEFAULT true,
   stock NUMERIC(10,2) CHECK (stock IS NULL OR stock >= 0),
   category TEXT NOT NULL DEFAULT 'other',
