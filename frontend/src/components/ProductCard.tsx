@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { addToCart, getCart } from "@/lib/cart";
 import { getCategorySizeOptions } from "@/lib/product-sizes";
+import { productImages } from "@/lib/api";
+import { ImageLightbox } from "@/components/ImageLightbox";
 
 export type CardProduct = {
   id: string;
@@ -10,6 +12,7 @@ export type CardProduct = {
   price: number;
   stock?: number | null;
   image_url?: string | null;
+  images?: string | null;
   description?: string | null;
   category?: string;
   subcategory?: string | null;
@@ -43,11 +46,14 @@ export function ProductCard({
   const [selected, setSelected] = useState<string>(sizes[0]?.label ?? p.unit);
   const [qty, setQty] = useState(1);
   const [addedMsg, setAddedMsg] = useState("");
-  // Remember which URL failed so the "No Image" block replaces a broken
-  // image instead of the browser's broken-icon. Keyed by URL: swapping in
-  // a fixed image later recovers without any effect wiring.
-  const [brokenUrl, setBrokenUrl] = useState("");
-  const showImage = Boolean(p.image_url) && brokenUrl !== p.image_url;
+  // Gallery (max 3): first working photo shows in the card; a broken URL
+  // advances to the next photo instead of the browser's broken-icon, and
+  // "No Image" appears only when every photo fails.
+  const gallery = productImages(p);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [brokenUrls, setBrokenUrls] = useState<string[]>([]);
+  const visibleSrc = gallery.find((u) => !brokenUrls.includes(u));
+  const visibleIndex = visibleSrc ? gallery.indexOf(visibleSrc) : -1;
 
   // Keep selection valid if sizes change.
   const current = sizes.find((s) => s.label === selected) ?? sizes[0];
@@ -90,14 +96,23 @@ export function ProductCard({
     <div className="group flex h-full flex-col overflow-hidden rounded-xl border bg-card shadow-sm transition hover:shadow-md">
       {/* Image */}
       <div className="relative aspect-[4/3] shrink-0 overflow-hidden">
-        {showImage ? (
-          <img
-            src={p.image_url ?? undefined}
-            alt={p.name}
-            className="h-full w-full object-cover transition duration-500 group-hover:scale-110"
-            loading="lazy"
-            onError={() => p.image_url && setBrokenUrl(p.image_url)}
-          />
+        {visibleSrc ? (
+          <>
+            <img
+              src={visibleSrc}
+              alt={p.name}
+              title="Tap to view larger"
+              onClick={() => setLightboxOpen(true)}
+              className="h-full w-full cursor-zoom-in object-cover transition duration-500 group-hover:scale-110"
+              loading="lazy"
+              onError={() => setBrokenUrls((b) => [...b, visibleSrc])}
+            />
+            {gallery.length > 1 && (
+              <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold text-white">
+                {visibleIndex + 1}/{gallery.length}
+              </span>
+            )}
+          </>
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-muted text-xs text-muted-foreground">
             No Image
@@ -218,6 +233,13 @@ export function ProductCard({
           )}
         </div>
       </div>
+      {lightboxOpen && visibleSrc && (
+        <ImageLightbox
+          images={gallery}
+          index={visibleIndex}
+          onClose={() => setLightboxOpen(false)}
+        />
+      )}
     </div>
   );
 }

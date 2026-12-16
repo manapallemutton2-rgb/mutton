@@ -24,6 +24,7 @@ import {
   Calendar,
   Search,
   Loader2,
+  X,
 } from "lucide-react";
 import {
   BarChart,
@@ -74,6 +75,7 @@ import {
   adminListOrders,
   adminListOrderItems,
   adminListProducts,
+  productImages,
   adminDailyStats,
   adminCustomers,
   getSettings,
@@ -93,6 +95,7 @@ type Product = {
   category: string;
   subcategory?: string | null;
   image_url?: string | null;
+  images?: string | null;
   stock?: number | null;
   priority?: number | null;
   description?: string | null;
@@ -3419,6 +3422,76 @@ function ThermalSheet({
 }
 
 /* ---------------- Products ---------------- */
+function ProductImageGallery({
+  images,
+  uploading,
+  onChange,
+  onUpload,
+}: {
+  images: string[];
+  uploading: boolean;
+  onChange: (next: string[]) => void;
+  onUpload: (files: File[]) => void;
+}) {
+  return (
+    <div>
+      <div className="flex flex-wrap gap-2">
+        {images.map((url, i) => (
+          <div
+            key={`${url}-${i}`}
+            className="relative h-20 w-20 overflow-hidden rounded-xl border"
+          >
+            <img src={url} alt={`Photo ${i + 1}`} className="h-full w-full object-cover" />
+            {i === 0 && (
+              <span className="absolute left-1 top-1 rounded-full bg-amber-500 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                MAIN
+              </span>
+            )}
+            <button
+              type="button"
+              aria-label="Remove photo"
+              onClick={() => onChange(images.filter((_, x) => x !== i))}
+              className="absolute right-1 top-1 rounded-full bg-black/60 p-0.5 text-white hover:bg-black/80"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+            {i > 0 && (
+              <button
+                type="button"
+                onClick={() => onChange([url, ...images.filter((_, x) => x !== i)])}
+                className="absolute bottom-1 left-1 rounded-full bg-black/60 px-1.5 py-0.5 text-[9px] font-bold text-white"
+              >
+                Make main
+              </button>
+            )}
+          </div>
+        ))}
+        {images.length < 3 && (
+          <label className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed bg-background text-center hover:bg-muted">
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) onUpload(Array.from(e.target.files));
+                e.target.value = "";
+              }}
+            />
+            <span className="text-xl leading-none">+</span>
+            <span className="px-1 text-[10px] font-medium">
+              {uploading ? "Uploading..." : "Add photo"}
+            </span>
+          </label>
+        )}
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {images.length}/3 photos · first one is the main photo
+      </p>
+    </div>
+  );
+}
+
 function ProductsTab() {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
@@ -3427,7 +3500,7 @@ function ProductsTab() {
   const [stock, setStock] = useState("");
   const [category, setCategory] = useState("");
   const [subcategory, setSubcategory] = useState("");
-  const [imageUrl, setImageUrl] = useState("");
+  const [newImages, setNewImages] = useState<string[]>([]);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [uploadingNew, setUploadingNew] = useState(false);
   const [formError, setFormError] = useState("");
@@ -3447,8 +3520,10 @@ function ProductsTab() {
     subcategory: "",
     priority: "",
     description: "",
+    images: [] as string[],
   });
   const [editError, setEditError] = useState("");
+  const [editUploading, setEditUploading] = useState(false);
 
   const {
     data: products = [],
@@ -3555,7 +3630,8 @@ function ProductsTab() {
           unit,
           price: Number(price),
           stock: stock.trim() === "" ? null : stock.trim(),
-          image_url: imageUrl.trim() || null,
+          image_url: newImages[0] ?? null,
+          images: newImages,
           category: category.trim().toLowerCase(),
           subcategory: subcategory || null,
           priority: newPriority.trim() === "" ? null : Number(newPriority),
@@ -3570,7 +3646,7 @@ function ProductsTab() {
       setAddDescription("");
       // Keep the selected category so rapid multi-adds land in the right category.
       setSubcategory("");
-      setImageUrl("");
+      setNewImages([]);
       setNewPriority("");
       setFormError("");
       setAdding(false);
@@ -3582,12 +3658,13 @@ function ProductsTab() {
     },
   });
 
-  const uploadNewProductImage = async (file: File) => {
-    try {
-      setUploadingNew(true);
-      setFormError("");
-      const ext = file.name.split(".").pop() || "jpg";
-      const fileName = `new_${Date.now()}.${ext}`;
+  const uploadGalleryFiles = async (
+    files: File[],
+    current: string[],
+  ): Promise<string[]> => {
+    const room = Math.max(0, 3 - current.length);
+    const urls: string[] = [];
+    for (const file of files.slice(0, room)) {
       const base64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve((reader.result as string).split(",")[1]);
@@ -3595,15 +3672,51 @@ function ProductsTab() {
         reader.readAsDataURL(file);
       });
       const result = await adminUploadImage({
-        data: { fileName, base64, contentType: file.type || "image/jpeg" },
+        data: {
+          fileName: `product_${Date.now()}.jpg`,
+          base64,
+          contentType: file.type || "image/jpeg",
+        },
       });
-      setImageUrl(result.publicUrl);
+      urls.push(result.publicUrl);
+    }
+    return [...current, ...urls];
+  };
+
+  const uploadNewGallery = async (files: File[]) => {
+    if (newImages.length + files.length > 3) {
+      setFormError("Maximum 3 photos per product.");
+      return;
+    }
+    try {
+      setUploadingNew(true);
+      setFormError("");
+      setNewImages(await uploadGalleryFiles(files, newImages));
     } catch (err: unknown) {
       setFormError(
         "Image upload failed: " + (err instanceof Error ? err.message : "Unknown error"),
       );
     } finally {
       setUploadingNew(false);
+    }
+  };
+
+  const uploadEditGallery = async (files: File[]) => {
+    if (editForm.images.length + files.length > 3) {
+      setEditError("Maximum 3 photos per product.");
+      return;
+    }
+    try {
+      setEditUploading(true);
+      setEditError("");
+      const next = await uploadGalleryFiles(files, editForm.images);
+      setEditForm((f) => ({ ...f, images: next }));
+    } catch (err: unknown) {
+      setEditError(
+        "Image upload failed: " + (err instanceof Error ? err.message : "Unknown error"),
+      );
+    } finally {
+      setEditUploading(false);
     }
   };
 
@@ -3649,6 +3762,7 @@ function ProductsTab() {
         category?: string;
         subcategory?: string | null;
         image_url?: string | null;
+        images?: string[];
         priority?: number | null;
         description?: string | null;
       };
@@ -3675,6 +3789,7 @@ function ProductsTab() {
       subcategory: p.subcategory ?? "",
       priority: p.priority?.toString() ?? "",
       description: p.description ?? "",
+      images: productImages(p),
     });
     setEditError("");
   };
@@ -3730,6 +3845,8 @@ function ProductsTab() {
           subcategory: subValid ? editForm.subcategory : null,
           priority: priorityVal,
           description: editForm.description.trim() || null,
+          images: editForm.images,
+          image_url: editForm.images[0] ?? null,
         },
       },
       { onSuccess: () => closeEdit() },
@@ -4476,32 +4593,14 @@ function ProductsTab() {
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                  Product Image
+                  Product Photos (max 3)
                 </label>
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border bg-background px-4 py-3 text-sm font-medium hover:bg-muted">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) uploadNewProductImage(file);
-                      e.target.value = "";
-                    }}
-                  />
-                  {uploadingNew
-                    ? "Uploading..."
-                    : imageUrl
-                      ? "Replace uploaded image"
-                      : "Upload image from device"}
-                </label>
-                {imageUrl && (
-                  <img
-                    src={imageUrl}
-                    alt="Preview"
-                    className="mt-3 h-24 w-24 rounded-xl border object-cover"
-                  />
-                )}
+                <ProductImageGallery
+                  images={newImages}
+                  uploading={uploadingNew}
+                  onChange={setNewImages}
+                  onUpload={uploadNewGallery}
+                />
               </div>
 
               <div className="flex gap-3 pt-2">
@@ -4699,6 +4798,18 @@ function ProductsTab() {
                   />
                 </div>
               </div>
+            </div>
+
+            <div className="mt-4">
+              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                Product Photos (max 3)
+              </label>
+              <ProductImageGallery
+                images={editForm.images}
+                uploading={editUploading}
+                onChange={(next) => setEditForm((f) => ({ ...f, images: next }))}
+                onUpload={uploadEditGallery}
+              />
             </div>
 
             <div className="mt-6 flex gap-3">

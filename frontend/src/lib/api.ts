@@ -163,6 +163,7 @@ export type ProductRow = {
   unit: string;
   price: number;
   image_url: string | null;
+  images: string | null;
   active: boolean;
   stock: number | null;
   category: string;
@@ -171,6 +172,25 @@ export type ProductRow = {
   description: string | null;
   created_at?: string;
 };
+
+/** Gallery URLs for a product: parsed `images` JSON, else the primary. */
+export function productImages(p: {
+  image_url?: string | null;
+  images?: string | null;
+}): string[] {
+  try {
+    const parsed = p.images ? (JSON.parse(p.images) as unknown) : null;
+    if (Array.isArray(parsed)) {
+      const urls = parsed.filter(
+        (x): x is string => typeof x === "string" && x.length > 0,
+      );
+      if (urls.length > 0) return urls.slice(0, 3);
+    }
+  } catch {
+    // fall through to the primary image
+  }
+  return p.image_url ? [p.image_url] : [];
+}
 
 export type CategoryRow = {
   id: string;
