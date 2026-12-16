@@ -123,7 +123,7 @@ export function ProductDetail({
       aria-label={p.name}
     >
       <div
-        className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-card shadow-2xl sm:rounded-3xl"
+        className="flex h-[92dvh] max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-card shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Gallery (fixed height, no page scroll needed to buy) */}
@@ -214,7 +214,7 @@ export function ProductDetail({
           <div
             ref={midRef}
             onScroll={updateScrollHint}
-            className="h-full overflow-y-auto px-5 py-4"
+            className="absolute inset-0 overflow-y-auto px-5 py-4"
           >
             <h2 className="text-xl font-bold leading-snug">{p.name}</h2>
             <p className="mt-1 text-lg font-extrabold text-primary">
@@ -242,7 +242,7 @@ export function ProductDetail({
         </div>
 
         {/* Fixed footer: weight pills, qty, total, Add to Cart */}
-        <div className="shrink-0 border-t bg-card px-5 py-4">
+        <div className="relative z-10 shrink-0 border-t bg-card px-5 py-4">
           {hasSizes && sizes.length > 1 ? (
             <div>
               <p className="mb-2 text-sm font-medium">Select weight</p>
