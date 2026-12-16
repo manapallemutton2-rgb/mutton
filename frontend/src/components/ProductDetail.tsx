@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-react";
 import { addToCart, getCart } from "@/lib/cart";
 import { getCategorySizeOptions } from "@/lib/product-sizes";
 import { productImages } from "@/lib/api";
@@ -38,6 +38,28 @@ export function ProductDetail({
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const touchX = useRef<number | null>(null);
   const swipedRef = useRef(false);
+  const midRef = useRef<HTMLDivElement | null>(null);
+  const [showScrollHint, setShowScrollHint] = useState(false);
+
+  // Show the little down-arrow only while the middle (name/price/
+  // description) area actually overflows — long descriptions hint
+  // "scroll for more", short ones stay clean.
+  const updateScrollHint = () => {
+    const el = midRef.current;
+    if (!el) return;
+    setShowScrollHint(el.scrollTop + el.clientHeight < el.scrollHeight - 4);
+  };
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(updateScrollHint);
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.description, p.name]);
+
+  const scrollMore = () => {
+    const el = midRef.current;
+    if (el) el.scrollBy({ top: el.clientHeight * 0.8, behavior: "smooth" });
+  };
 
   const hasSizes = p.unit === "kg";
   const sizes = hasSizes
@@ -188,18 +210,34 @@ export function ProductDetail({
         </div>
 
         {/* Scrollable middle: name, price, FULL description */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <h2 className="text-xl font-bold leading-snug">{p.name}</h2>
-          <p className="mt-1 text-lg font-extrabold text-primary">
-            INR {Math.round(Number(p.price))}
-            <span className="ml-1 text-sm font-medium text-muted-foreground">
-              per {hasSizes ? "kg" : p.unit}
-            </span>
-          </p>
-          {p.description && (
-            <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-muted-foreground">
-              {p.description.trim()}
+        <div className="relative min-h-0 flex-1">
+          <div
+            ref={midRef}
+            onScroll={updateScrollHint}
+            className="h-full overflow-y-auto px-5 py-4"
+          >
+            <h2 className="text-xl font-bold leading-snug">{p.name}</h2>
+            <p className="mt-1 text-lg font-extrabold text-primary">
+              INR {Math.round(Number(p.price))}
+              <span className="ml-1 text-sm font-medium text-muted-foreground">
+                per {hasSizes ? "kg" : p.unit}
+              </span>
             </p>
+            {p.description && (
+              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-muted-foreground">
+                {p.description.trim()}
+              </p>
+            )}
+          </div>
+          {showScrollHint && (
+            <button
+              type="button"
+              aria-label="Scroll for more details"
+              onClick={scrollMore}
+              className="absolute bottom-2 left-1/2 flex -translate-x-1/2 animate-bounce items-center gap-1 rounded-full bg-black/60 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white shadow-md transition hover:bg-black/75"
+            >
+              More <ChevronDown className="h-3.5 w-3.5" />
+            </button>
           )}
         </div>
 
