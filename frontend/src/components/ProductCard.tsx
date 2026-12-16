@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Minus, Plus } from "lucide-react";
+import { useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
 import { addToCart, getCart } from "@/lib/cart";
 import { getCategorySizeOptions } from "@/lib/product-sizes";
 import { productImages } from "@/lib/api";
@@ -52,8 +52,18 @@ export function ProductCard({
   const gallery = productImages(p);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [brokenUrls, setBrokenUrls] = useState<string[]>([]);
-  const visibleSrc = gallery.find((u) => !brokenUrls.includes(u));
+  const working = gallery.filter((u) => !brokenUrls.includes(u));
+  const [pos, setPos] = useState(0);
+  const safePos = working.length ? Math.min(pos, working.length - 1) : 0;
+  const visibleSrc = working[safePos];
   const visibleIndex = visibleSrc ? gallery.indexOf(visibleSrc) : -1;
+  const touchX = useRef<number | null>(null);
+  const swipedRef = useRef(false);
+  const stepCard = (dir: 1 | -1) => {
+    if (working.length > 1) {
+      setPos((c) => (c + dir + working.length) % working.length);
+    }
+  };
 
   // Keep selection valid if sizes change.
   const current = sizes.find((s) => s.label === selected) ?? sizes[0];
@@ -95,22 +105,66 @@ export function ProductCard({
   return (
     <div className="group flex h-full flex-col overflow-hidden rounded-xl border bg-card shadow-sm transition hover:shadow-md">
       {/* Image */}
-      <div className="relative aspect-[4/3] shrink-0 overflow-hidden">
+      <div
+        className="relative aspect-[4/3] shrink-0 overflow-hidden"
+        onTouchStart={(e) => {
+          touchX.current = e.touches[0].clientX;
+        }}
+        onTouchEnd={(e) => {
+          if (touchX.current == null) return;
+          const dx = e.changedTouches[0].clientX - touchX.current;
+          touchX.current = null;
+          if (Math.abs(dx) > 40) {
+            swipedRef.current = true;
+            stepCard(dx < 0 ? 1 : -1);
+          }
+        }}
+      >
         {visibleSrc ? (
           <>
             <img
               src={visibleSrc}
               alt={p.name}
               title="Tap to view larger"
-              onClick={() => setLightboxOpen(true)}
+              onClick={() => {
+                if (swipedRef.current) {
+                  swipedRef.current = false;
+                  return;
+                }
+                setLightboxOpen(true);
+              }}
               className="h-full w-full cursor-zoom-in object-cover transition duration-500 group-hover:scale-110"
               loading="lazy"
               onError={() => setBrokenUrls((b) => [...b, visibleSrc])}
             />
-            {gallery.length > 1 && (
-              <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold text-white">
-                {visibleIndex + 1}/{gallery.length}
-              </span>
+            {working.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Previous photo"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    stepCard(-1);
+                  }}
+                  className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-1.5 text-white transition hover:bg-black/70"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next photo"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    stepCard(1);
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-1.5 text-white transition hover:bg-black/70"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold text-white">
+                  {safePos + 1}/{working.length}
+                </span>
+              </>
             )}
           </>
         ) : (

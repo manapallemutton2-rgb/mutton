@@ -67,7 +67,6 @@ import {
   adminInsertSubcategory,
   adminUpdateSubcategory,
   adminDeleteSubcategory,
-  adminRemoveProductImage,
   adminDeleteOrder,
   adminDeleteAllOrders,
   adminUploadImage,
@@ -3514,7 +3513,6 @@ function ProductsTab() {
   const [category, setCategory] = useState("");
   const [subcategory, setSubcategory] = useState("");
   const [newImages, setNewImages] = useState<string[]>([]);
-  const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [uploadingNew, setUploadingNew] = useState(false);
   const [formError, setFormError] = useState("");
   const [adding, setAdding] = useState(false);
@@ -3866,26 +3864,6 @@ function ProductsTab() {
     );
   };
 
-  const updateImageMutation = useMutation({
-    mutationFn: async ({ id, image_url }: { id: string; image_url: string | null }) => {
-      await adminUpdateProduct({ data: { id, updates: { image_url } } });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["admin", "products"] });
-      queryClient.invalidateQueries({ queryKey: ["products", "active"] });
-    },
-  });
-
-  const removeImageMutation = useMutation({
-    mutationFn: async ({ productId, imageUrl }: { productId: string; imageUrl: string }) => {
-      await adminRemoveProductImage({ data: { productId, imageUrl } });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["admin", "products"] });
-      queryClient.invalidateQueries({ queryKey: ["products", "active"] });
-    },
-  });
-
   const add = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
@@ -3938,34 +3916,6 @@ function ProductsTab() {
     if (!Number.isFinite(v) || v <= 0) return;
     if (v === p.price) return;
     updateProductMutation.mutate({ id: p.id, updates: { price: v } });
-  };
-
-  const handleFileUpload = async (p: Product, file: File) => {
-    try {
-      setUploadingId(p.id);
-      const ext = file.name.split(".").pop();
-      const fileName = `${p.id}_${Date.now()}.${ext}`;
-
-      const reader = new FileReader();
-      const base64 = await new Promise<string>((resolve, reject) => {
-        reader.onload = () => {
-          const result = reader.result as string;
-          resolve(result.split(",")[1]);
-        };
-        reader.onerror = () => reject(new Error("Failed to read file"));
-        reader.readAsDataURL(file);
-      });
-
-      const result = await adminUploadImage({
-        data: { fileName, base64, contentType: file.type },
-      });
-
-      await updateImageMutation.mutateAsync({ id: p.id, image_url: result.publicUrl });
-    } catch (err: unknown) {
-      alert("Image upload failed: " + (err instanceof Error ? err.message : "Unknown error"));
-    } finally {
-      setUploadingId(null);
-    }
   };
 
   if (isLoading)
@@ -4082,7 +4032,6 @@ function ProductsTab() {
               <th className="p-3">Stock</th>
               {filterCategory !== "all" && <th className="p-3">Priority</th>}
               <th className="p-3">Active</th>
-              <th className="p-3">Image Options</th>
               <th className="p-3 text-right">Actions</th>
             </tr>
           </thead>
@@ -4163,37 +4112,6 @@ function ProductsTab() {
                       </span>
                     )}
                   </button>
-                </td>
-                <td className="p-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      id={`image-upload-${p.id}`}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleFileUpload(p, file);
-                      }}
-                    />
-                    <label
-                      htmlFor={`image-upload-${p.id}`}
-                      className="cursor-pointer rounded-xl border bg-background px-3 py-2 text-sm font-medium text-foreground hover:bg-muted"
-                    >
-                      {uploadingId === p.id ? "Uploading..." : "Upload File"}
-                    </label>
-                    {p.image_url && (
-                      <button
-                        onClick={() =>
-                          removeImageMutation.mutate({ productId: p.id, imageUrl: p.image_url! })
-                        }
-                        disabled={removeImageMutation.isPending}
-                        className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 hover:bg-red-100 disabled:opacity-50"
-                      >
-                        {removeImageMutation.isPending ? "Removing..." : "Remove Image"}
-                      </button>
-                    )}
-                  </div>
                 </td>
                 <td className="p-3 text-right">
                   <div className="flex items-center justify-end gap-2">
@@ -4337,54 +4255,6 @@ function ProductsTab() {
                   ? ` · ${subcategories.find((s) => s.category_slug === p.category && s.slug === p.subcategory)?.name || p.subcategory}`
                   : ""}
               </p>
-            </div>
-
-            {/* Image Upload */}
-            <div className="mb-3">
-              <label className="block text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-1">
-                Product Image
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  id={`image-upload-m-${p.id}`}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) handleFileUpload(p, file);
-                  }}
-                />
-                <label
-                  htmlFor={`image-upload-m-${p.id}`}
-                  className="flex-1 cursor-pointer rounded-lg border bg-background px-3 py-2 text-sm font-medium text-center hover:bg-muted transition"
-                >
-                  {uploadingId === p.id
-                    ? "Uploading..."
-                    : p.image_url
-                      ? "Change Image"
-                      : "Upload Image"}
-                </label>
-                {p.image_url && (
-                  <button
-                    onClick={() =>
-                      removeImageMutation.mutate({ productId: p.id, imageUrl: p.image_url! })
-                    }
-                    disabled={removeImageMutation.isPending}
-                    className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 hover:bg-red-100 disabled:opacity-50 flex items-center gap-1"
-                  >
-                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="2"
-                        d="M6 18L18 6M6 6l12 12"
-                      />
-                    </svg>
-                    Remove
-                  </button>
-                )}
-              </div>
             </div>
 
             {/* Action Buttons */}

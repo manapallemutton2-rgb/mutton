@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, X } from "lucide-react";
 
 /**
@@ -54,7 +55,10 @@ export function ImageLightbox({
     setZoomed(false);
   };
 
-  return (
+  // Portal to <body>: rendered inside a ProductCard, a transformed
+  // ancestor (the slide-up card animation) would otherwise trap the
+  // fixed overlay inside the card's box instead of the full screen.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex flex-col bg-black/95"
       onClick={onClose}
@@ -89,7 +93,7 @@ export function ImageLightbox({
           </button>
         )}
         <div
-          className={`max-h-full overflow-auto ${zoomed ? "cursor-zoom-out" : "cursor-zoom-in"}`}
+          className={`max-h-full w-full max-w-3xl overflow-auto ${zoomed ? "cursor-zoom-out" : "cursor-zoom-in"}`}
           onClick={() => setZoomed((z) => !z)}
           title={zoomed ? "Tap to zoom out" : "Tap to zoom in"}
         >
@@ -97,7 +101,9 @@ export function ImageLightbox({
             src={src}
             alt="Product photo enlarged"
             className={`rounded-lg transition-[width] duration-300 ${
-              zoomed ? "w-[170vw] max-w-none sm:w-[120vw]" : "max-h-[68vh] w-auto max-w-full"
+              zoomed
+                ? "w-[170vw] max-w-none sm:w-[120vw]"
+                : "max-h-[72vh] w-full object-contain"
             }`}
           />
         </div>
@@ -141,6 +147,7 @@ export function ImageLightbox({
           ))}
         </div>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
