@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
 import { addToCart, getCart } from "@/lib/cart";
 import { getCategorySizeOptions } from "@/lib/product-sizes";
 import { productImages } from "@/lib/api";
-import { ImageLightbox } from "@/components/ImageLightbox";
+import { ProductDetail } from "@/components/ProductDetail";
 
 export type CardProduct = {
   id: string;
@@ -81,13 +81,12 @@ export function ProductCard({
   // advances to the next photo instead of the browser's broken-icon, and
   // "No Image" appears only when every photo fails.
   const gallery = productImages(p);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
   const [brokenUrls, setBrokenUrls] = useState<string[]>([]);
   const working = gallery.filter((u) => !brokenUrls.includes(u));
   const [pos, setPos] = useState(0);
   const safePos = working.length ? Math.min(pos, working.length - 1) : 0;
   const visibleSrc = working[safePos];
-  const visibleIndex = visibleSrc ? gallery.indexOf(visibleSrc) : -1;
   const touchX = useRef<number | null>(null);
   const swipedRef = useRef(false);
   const stepCard = (dir: 1 | -1) => {
@@ -156,13 +155,13 @@ export function ProductCard({
             <img
               src={visibleSrc}
               alt={p.name}
-              title="Tap to view larger"
+              title="Tap to view product details"
               onClick={() => {
                 if (swipedRef.current) {
                   swipedRef.current = false;
                   return;
                 }
-                setLightboxOpen(true);
+                setDetailOpen(true);
               }}
               className="h-full w-full cursor-zoom-in object-cover transition duration-500 group-hover:scale-110"
               loading="lazy"
@@ -212,7 +211,12 @@ export function ProductCard({
 
       {/* Info */}
       <div className="flex flex-1 flex-col p-3">
-        <h3 className="text-sm font-semibold leading-tight sm:text-base">{p.name}</h3>
+        <h3
+          onClick={() => setDetailOpen(true)}
+          className="cursor-pointer text-sm font-semibold leading-tight hover:underline sm:text-base"
+        >
+          {p.name}
+        </h3>
 
         {p.description && (
           <ProductDescription text={p.description} />
@@ -316,11 +320,13 @@ export function ProductCard({
           )}
         </div>
       </div>
-      {lightboxOpen && visibleSrc && (
-        <ImageLightbox
-          images={gallery}
-          index={visibleIndex}
-          onClose={() => setLightboxOpen(false)}
+      {detailOpen && (
+        <ProductDetail
+          product={p}
+          categorySlug={categorySlug}
+          ordersOpen={ordersOpen}
+          onOrdersClosed={() => onOrdersClosed?.()}
+          onClose={() => setDetailOpen(false)}
         />
       )}
     </div>
