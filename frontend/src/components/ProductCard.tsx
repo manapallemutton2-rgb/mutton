@@ -18,6 +18,37 @@ export type CardProduct = {
   subcategory?: string | null;
 };
 
+/**
+ * Card description: up to 3 lines visible, expandable in place for
+ * long text (Read more / Show less). Short text renders plainly with
+ * no toggle.
+ */
+function ProductDescription({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const trimmed = text.trim();
+  const long = trimmed.length > 110;
+  return (
+    <div>
+      <p
+        className={`mt-1 text-xs leading-snug text-muted-foreground ${
+          open ? "" : "line-clamp-3"
+        }`}
+      >
+        {trimmed}
+      </p>
+      {long && (
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          className="mt-0.5 text-xs font-semibold text-primary hover:underline"
+        >
+          {open ? "Show less" : "Read more"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function unitLabel(unit: string) {
   if (unit === "kg") return "kg";
   if (unit === "tray") return "Tray";
@@ -184,9 +215,7 @@ export function ProductCard({
         <h3 className="text-sm font-semibold leading-tight sm:text-base">{p.name}</h3>
 
         {p.description && (
-          <p className="mt-1 line-clamp-1 text-xs leading-snug text-muted-foreground">
-            {p.description}
-          </p>
+          <ProductDescription text={p.description} />
         )}
 
         {/* per kg clearly visible on top of price */}
