@@ -330,10 +330,28 @@ async def update_product(payload: dict) -> dict:
     # Read the outgoing image before overwriting it, so its file can be
     # reclaimed afterwards (see `_reclaim_image`).
     previous_image: str | None = None
-    if "image_url" in updates:
-        previous_image = await _run(
-            db.fetchval("SELECT image_url FROM products WHERE id = $1", product_id)
+    if "image_url" in updates or "images" in updates:
+        prev = await _run(
+            db.fetchrow(
+                "SELECT image_url, images FROM products WHERE id = $1", product_id
+            )
         )
+        if prev:
+            previous_image = prev["image_url"]
+            if "images" not in updates:
+                # Primary-only change (inline row upload): rebuild the
+                # gallery with the new primary first, rest after it.
+                try:
+                    old_gallery = json.loads(prev["images"] or "[]")
+                except (ValueError, TypeError):
+                    old_gallery = []
+                if not isinstance(old_gallery, list):
+                    old_gallery = []
+                new_primary = updates.get("image_url")
+                merged = ([new_primary] if new_primary else []) + [
+                    u for u in old_gallery if u != new_primary
+                ]
+                updates["images"] = json.dumps(merged[:3])
 
     # Column names come from the allow-list above, never from the request, so
     # this interpolation cannot be influenced by a caller.
@@ -446,9 +464,32 @@ async def remove_product_image(payload: dict) -> dict:
     product_id = _require_uuid(payload.get("productId"), "product id")
     image_url = payload.get("imageUrl") if isinstance(payload.get("imageUrl"), str) else None
 
-    # Null the reference first, then let `_reclaim_image` decide — it checks
+    # Drop the image from the gallery; the next photo becomes primary.
+    # Reference nulled first, then `_reclaim_image` decides — it checks
     # whether any other row still points at the same file before unlinking.
-    await _run(db.execute("UPDATE products SET image_url = NULL WHERE id = $1", product_id))
+    prev = await _run(
+        db.fetchrow(
+            "SELECT image_url, images FROM products WHERE id = $1", product_id
+        )
+    )
+    if prev:
+        try:
+            gallery = json.loads(prev["images"] or "[]")
+        except (ValueError, TypeError):
+            gallery = []
+        if not isinstance(gallery, list):
+            gallery = []
+        remaining = [u for u in gallery if u != image_url]
+        await _run(
+            db.execute(
+                "UPDATE products SET image_url = $1, images = $2 WHERE id = $3",
+                remaining[0] if remaining else None,
+                json.dumps(remaining),
+                product_id,
+            )
+        )
+    else:
+        await _run(db.execute("UPDATE products SET image_url = NULL WHERE id = $1", product_id))
     await _reclaim_image(image_url)
     return {"success": True}
 
