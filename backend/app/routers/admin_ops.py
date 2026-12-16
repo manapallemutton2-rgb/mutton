@@ -510,7 +510,13 @@ async def delete_storage_image(payload: dict) -> dict:
 
 def _optimize_image(content: bytes, content_type: str) -> tuple[bytes, str]:
     """Cap image size for fast page loads. Undecodable or animated
-    images pass through untouched (magic-byte check already ran)."""
+    images pass through untouched (magic-byte check already ran).
+
+    The 2400px cap (not 1200) is deliberate: nutrition/weight labels
+    are dense small text — at 1200px they are illegible even zoomed.
+    JPEG q80 keeps a 2400px phone photo near ~0.5-1MB, and cards
+    lazy-load, so the shop stays fast.
+    """
     try:
         img = Image.open(io.BytesIO(content))
         if getattr(img, "is_animated", False):
@@ -518,7 +524,7 @@ def _optimize_image(content: bytes, content_type: str) -> tuple[bytes, str]:
         img = ImageOps.exif_transpose(img)
     except Exception:
         return content, content_type
-    img.thumbnail((1200, 1200), Image.LANCZOS)
+    img.thumbnail((2400, 2400), Image.LANCZOS)
     buf = io.BytesIO()
     if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
         img.convert("RGBA").save(buf, format="PNG", optimize=True)
@@ -550,9 +556,10 @@ async def upload_image(payload: dict) -> dict:
     if not _looks_like_image(content, content_type):
         raise RuntimeError("File contents do not match the declared image type")
 
-    # Limit big phone photos so the shop loads fast: resize to a 1200px
+    # Limit big phone photos so the shop loads fast: resize to a 2400px
     # longest side and re-encode (JPEG q80; PNG kept when it has alpha).
-    # EXIF is dropped by re-encoding, which also strips location data.
+    # 2400 (not 1200) keeps dense nutrition-label text legible when
+    # zoomed. EXIF is dropped by re-encoding (strips location data).
     content, content_type = _optimize_image(content, content_type)
 
     # Build the stored name ourselves. The caller's extension is discarded:
