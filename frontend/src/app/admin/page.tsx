@@ -3436,57 +3436,70 @@ function ProductImageGallery({
   return (
     <div>
       <div className="flex flex-wrap gap-2">
-        {images.map((url, i) => (
-          <div
-            key={`${url}-${i}`}
-            className="relative h-20 w-20 overflow-hidden rounded-xl border"
-          >
-            <img src={url} alt={`Photo ${i + 1}`} className="h-full w-full object-cover" />
-            {i === 0 && (
-              <span className="absolute left-1 top-1 rounded-full bg-amber-500 px-1.5 py-0.5 text-[9px] font-bold text-white">
-                MAIN
-              </span>
-            )}
-            <button
-              type="button"
-              aria-label="Remove photo"
-              onClick={() => onChange(images.filter((_, x) => x !== i))}
-              className="absolute right-1 top-1 rounded-full bg-black/60 p-0.5 text-white hover:bg-black/80"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-            {i > 0 && (
-              <button
-                type="button"
-                onClick={() => onChange([url, ...images.filter((_, x) => x !== i)])}
-                className="absolute bottom-1 left-1 rounded-full bg-black/60 px-1.5 py-0.5 text-[9px] font-bold text-white"
+        {[0, 1, 2].map((slot) => {
+          const url = images[slot];
+          if (url) {
+            return (
+              <div
+                key={`${url}-${slot}`}
+                className="relative h-20 w-20 overflow-hidden rounded-xl border"
               >
-                Make main
-              </button>
-            )}
-          </div>
-        ))}
-        {images.length < 3 && (
-          <label className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed bg-background text-center hover:bg-muted">
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files) onUpload(Array.from(e.target.files));
-                e.target.value = "";
-              }}
-            />
-            <span className="text-xl leading-none">+</span>
-            <span className="px-1 text-[10px] font-medium">
-              {uploading ? "Uploading..." : "Add photo"}
-            </span>
-          </label>
-        )}
+                <img src={url} alt={`Photo ${slot + 1}`} className="h-full w-full object-cover" />
+                {slot === 0 && (
+                  <span className="absolute left-1 top-1 rounded-full bg-amber-500 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                    MAIN
+                  </span>
+                )}
+                <button
+                  type="button"
+                  aria-label="Remove photo"
+                  onClick={() => onChange(images.filter((_, x) => x !== slot))}
+                  className="absolute right-1 top-1 rounded-full bg-black/60 p-0.5 text-white hover:bg-black/80"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+                {slot > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange([url, ...images.filter((_, x) => x !== slot)])
+                    }
+                    className="absolute bottom-1 left-1 rounded-full bg-black/60 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                  >
+                    Make main
+                  </button>
+                )}
+              </div>
+            );
+          }
+          const isNextSlot = slot === images.length;
+          return (
+            <label
+              key={`empty-${slot}`}
+              title="Upload a photo"
+              className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed bg-muted/30 text-center text-muted-foreground hover:bg-muted"
+            >
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files) onUpload(Array.from(e.target.files));
+                  e.target.value = "";
+                }}
+              />
+              <span className="text-xl leading-none">{isNextSlot ? "+" : ""}</span>
+              <span className="px-1 text-[10px] font-medium">
+                {isNextSlot ? (uploading ? "Uploading..." : "Add photo") : "Blank"}
+              </span>
+            </label>
+          );
+        })}
       </div>
-      <p className="mt-1 text-xs text-muted-foreground">
-        {images.length}/3 photos · first one is the main photo
+      <p className="mt-1 text-xs font-medium text-muted-foreground">
+        {images.length} of 3 uploaded · {3 - images.length} remaining · first
+        one is the main photo
       </p>
     </div>
   );
@@ -4078,11 +4091,16 @@ function ProductsTab() {
               <tr key={p.id} className="border-t">
                 <td className="p-3">
                   {p.image_url ? (
-                    <img
-                      src={p.image_url}
-                      alt={p.name}
-                      className="h-14 w-14 rounded-xl object-cover border shadow-sm"
-                    />
+                    <div className="relative h-14 w-14">
+                      <img
+                        src={p.image_url}
+                        alt={p.name}
+                        className="h-14 w-14 rounded-xl object-cover border shadow-sm"
+                      />
+                      <span className="absolute -bottom-1 -right-1 rounded-full bg-black/70 px-1.5 py-px text-[9px] font-bold text-white">
+                        {productImages(p).length}/3
+                      </span>
+                    </div>
                   ) : (
                     <div className="flex h-14 w-14 items-center justify-center rounded-xl border bg-muted text-xs text-muted-foreground">
                       No Image
@@ -4207,11 +4225,16 @@ function ProductsTab() {
             {/* Product Header with Image and Name */}
             <div className="flex items-start gap-3 mb-3">
               {p.image_url ? (
-                <img
-                  src={p.image_url}
-                  alt={p.name}
-                  className="h-20 w-20 shrink-0 rounded-xl object-cover border shadow-sm"
-                />
+                <div className="relative h-20 w-20 shrink-0">
+                  <img
+                    src={p.image_url}
+                    alt={p.name}
+                    className="h-20 w-20 rounded-xl object-cover border shadow-sm"
+                  />
+                  <span className="absolute -bottom-1 -right-1 rounded-full bg-black/70 px-1.5 py-px text-[9px] font-bold text-white">
+                    {productImages(p).length}/3
+                  </span>
+                </div>
               ) : (
                 <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl border bg-muted text-xs text-muted-foreground">
                   No Image
