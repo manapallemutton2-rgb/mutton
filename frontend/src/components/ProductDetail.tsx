@@ -10,10 +10,11 @@ import { ImageLightbox } from "@/components/ImageLightbox";
 import type { CardProduct } from "@/components/ProductCard";
 
 /**
- * Product detail popup (card click): gallery with swipe/arrows and
- * tap-to-zoom, full description, size selection, quantity and
- * add-to-cart — the whole purchase decision in one place.
- * Rendered through a portal (see ImageLightbox rationale).
+ * Product detail popup (anywhere on the card): compact gallery,
+ * full description, and a FIXED footer holding the weight pills,
+ * quantity, total and Add to Cart — so buying never needs scrolling
+ * the popup. Only an over-long description scrolls, in the middle
+ * area between gallery and footer. Tap photo to zoom (lightbox).
  */
 export function ProductDetail({
   product: p,
@@ -100,12 +101,12 @@ export function ProductDetail({
       aria-label={p.name}
     >
       <div
-        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-card shadow-2xl sm:rounded-3xl"
+        className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-card shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Gallery */}
+        {/* Gallery (fixed height, no page scroll needed to buy) */}
         <div
-          className="relative aspect-[4/3] overflow-hidden bg-muted"
+          className="relative h-[32dvh] min-h-[170px] shrink-0 overflow-hidden bg-muted"
           onTouchStart={(e) => {
             touchX.current = e.touches[0].clientX;
           }}
@@ -160,6 +161,21 @@ export function ProductDetail({
               <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold text-white">
                 {safeIndex + 1}/{working.length}
               </span>
+              <div className="absolute bottom-2 left-2 flex gap-1.5">
+                {working.map((url, i) => (
+                  <button
+                    key={`${url}-${i}`}
+                    type="button"
+                    aria-label={`Photo ${i + 1}`}
+                    onClick={() => setIndex(i)}
+                    className={`h-11 w-11 overflow-hidden rounded-lg ring-2 transition ${
+                      i === safeIndex ? "ring-amber-400" : "ring-white/50 hover:ring-white"
+                    }`}
+                  >
+                    <img src={url} alt="" className="h-full w-full object-cover" />
+                  </button>
+                ))}
+              </div>
             </>
           )}
           <button
@@ -171,42 +187,26 @@ export function ProductDetail({
           </button>
         </div>
 
-        {working.length > 1 && (
-          <div className="flex gap-2 overflow-x-auto px-4 pt-3">
-            {working.map((url, i) => (
-              <button
-                key={`${url}-${i}`}
-                onClick={() => setIndex(i)}
-                aria-label={`Photo ${i + 1}`}
-                className={`h-16 w-16 shrink-0 overflow-hidden rounded-xl ring-2 transition ${
-                  i === safeIndex ? "ring-primary" : "ring-transparent hover:ring-primary/40"
-                }`}
-              >
-                <img src={url} alt="" className="h-full w-full object-cover" />
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Details */}
-        <div className="p-5">
+        {/* Scrollable middle: name, price, FULL description */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <h2 className="text-xl font-bold leading-snug">{p.name}</h2>
-
+          <p className="mt-1 text-lg font-extrabold text-primary">
+            INR {Math.round(Number(p.price))}
+            <span className="ml-1 text-sm font-medium text-muted-foreground">
+              per {hasSizes ? "kg" : p.unit}
+            </span>
+          </p>
           {p.description && (
-            <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-muted-foreground">
+            <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-muted-foreground">
               {p.description.trim()}
             </p>
           )}
+        </div>
 
-          <p className="mt-4 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            per {hasSizes ? "kg" : p.unit}
-          </p>
-          <p className="text-2xl font-extrabold text-primary">
-            INR {Math.round(Number(p.price))}
-          </p>
-
-          {hasSizes && sizes.length > 1 && (
-            <div className="mt-4">
+        {/* Fixed footer: weight pills, qty, total, Add to Cart */}
+        <div className="shrink-0 border-t bg-card px-5 py-4">
+          {hasSizes && sizes.length > 1 ? (
+            <div>
               <p className="mb-2 text-sm font-medium">Select weight</p>
               <div className="flex flex-wrap gap-1.5">
                 {sizes.map((s) => {
@@ -230,14 +230,17 @@ export function ProductDetail({
                   );
                 })}
               </div>
-              <p className="mt-2 text-sm text-muted-foreground">
+              <p className="mt-1.5 text-sm text-muted-foreground">
                 {sizeLabel} · INR {unitPrice}
               </p>
             </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {sizeLabel} · INR {unitPrice}
+            </p>
           )}
 
-          <div className="mt-5 flex items-center justify-between">
-            <span className="text-sm font-medium">Qty</span>
+          <div className="mt-3 flex items-center justify-between">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -263,18 +266,16 @@ export function ProductDetail({
                 <Plus className="h-4 w-4" />
               </button>
             </div>
-          </div>
-
-          <div className="mt-3 flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2.5 text-sm">
-            <span className="text-muted-foreground">Total</span>
-            <span className="font-bold">INR {total}</span>
+            <span className="text-base font-extrabold">
+              Total · INR {total}
+            </span>
           </div>
 
           <button
             type="button"
             onClick={add}
             disabled={ordersOpen ? outOfStock || wouldExceed : false}
-            className="mt-4 w-full rounded-xl bg-primary py-3.5 text-base font-semibold text-primary-foreground transition hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-3 w-full rounded-xl bg-primary py-3.5 text-base font-semibold text-primary-foreground transition hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {!ordersOpen
               ? "Orders Closed"

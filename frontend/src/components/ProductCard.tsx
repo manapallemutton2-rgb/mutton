@@ -39,7 +39,10 @@ function ProductDescription({ text }: { text: string }) {
       {long && (
         <button
           type="button"
-          onClick={() => setOpen((o) => !o)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpen((o) => !o);
+          }}
           className="mt-0.5 text-xs font-semibold text-primary hover:underline"
         >
           {open ? "Show less" : "Read more"}
@@ -133,7 +136,16 @@ export function ProductCard({
   };
 
   return (
-    <div className="group flex h-full flex-col overflow-hidden rounded-xl border bg-card shadow-sm transition hover:shadow-md">
+    <div
+      onClick={() => {
+        if (swipedRef.current) {
+          swipedRef.current = false;
+          return;
+        }
+        setDetailOpen(true);
+      }}
+      className="group flex h-full cursor-pointer flex-col overflow-hidden rounded-xl border bg-card shadow-sm transition hover:shadow-md"
+    >
       {/* Image */}
       <div
         className="relative aspect-[4/3] shrink-0 overflow-hidden"
@@ -156,13 +168,6 @@ export function ProductCard({
               src={visibleSrc}
               alt={p.name}
               title="Tap to view product details"
-              onClick={() => {
-                if (swipedRef.current) {
-                  swipedRef.current = false;
-                  return;
-                }
-                setDetailOpen(true);
-              }}
               className="h-full w-full cursor-zoom-in object-cover transition duration-500 group-hover:scale-110"
               loading="lazy"
               onError={() => setBrokenUrls((b) => [...b, visibleSrc])}
@@ -211,10 +216,7 @@ export function ProductCard({
 
       {/* Info */}
       <div className="flex flex-1 flex-col p-3">
-        <h3
-          onClick={() => setDetailOpen(true)}
-          className="cursor-pointer text-sm font-semibold leading-tight hover:underline sm:text-base"
-        >
+        <h3 className="text-sm font-semibold leading-tight hover:underline sm:text-base">
           {p.name}
         </h3>
 
@@ -241,7 +243,8 @@ export function ProductCard({
                 return (
                   <button
                     key={s.label}
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       setSelected(s.label);
                       setAddedMsg("");
                     }}
@@ -270,7 +273,10 @@ export function ProductCard({
             <span className="text-xs font-medium text-muted-foreground">Qty</span>
             <div className="flex items-center gap-1.5">
               <button
-                onClick={() => changeQty(-1)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  changeQty(-1);
+                }}
                 aria-label="Decrease quantity"
                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-border transition hover:border-primary active:scale-90"
               >
@@ -278,7 +284,10 @@ export function ProductCard({
               </button>
               <span className="min-w-[1.75rem] text-center text-sm font-bold">{qty}</span>
               <button
-                onClick={() => changeQty(1)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  changeQty(1);
+                }}
                 aria-label="Increase quantity"
                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-border transition hover:border-primary active:scale-90"
               >
@@ -296,7 +305,10 @@ export function ProductCard({
           {/* Add to Cart */}
           {ordersOpen ? (
             <button
-              onClick={add}
+              onClick={(e) => {
+                e.stopPropagation();
+                add();
+              }}
               disabled={outOfStock || wouldExceed}
               className={`w-full rounded-lg px-3 py-2 text-xs font-semibold transition active:scale-[0.98] ${
                 outOfStock || wouldExceed
@@ -308,7 +320,10 @@ export function ProductCard({
             </button>
           ) : (
             <button
-              onClick={() => onOrdersClosed?.()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOrdersClosed?.();
+              }}
               className="w-full rounded-lg bg-gray-200 px-3 py-2 text-xs font-semibold text-gray-400"
             >
               Closed
