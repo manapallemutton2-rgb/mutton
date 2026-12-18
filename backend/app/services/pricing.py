@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 
 PLATFORM_FEE_RATE = 0.02
-GST_RATE = 0.05
 
 
 def js_round(n: float) -> int:
@@ -24,9 +23,8 @@ def round2(n: float) -> float:
 
 def calculate_price_breakdown(subtotal: float) -> dict[str, float]:
     platform_fee = round2(subtotal * PLATFORM_FEE_RATE)
-    gst = round2(subtotal * GST_RATE)
-    total = round2(subtotal + platform_fee + gst)
-    return {"subtotal": subtotal, "platformFee": platform_fee, "gst": gst, "total": total}
+    total = round2(subtotal + platform_fee)
+    return {"subtotal": subtotal, "platformFee": platform_fee, "total": total}
 
 
 def format_money(n: float) -> str:

@@ -571,10 +571,6 @@ export default function CheckoutPage() {
                   <span className="font-medium">INR {Math.round(priceBreakdown.platformFee)}</span>
                 </div>
                 <div className="mt-1 flex justify-between text-sm sm:text-base">
-                  <span className="text-muted-foreground">GST (5%)</span>
-                  <span className="font-medium">INR {Math.round(priceBreakdown.gst)}</span>
-                </div>
-                <div className="mt-1 flex justify-between text-sm sm:text-base">
                   <span className="text-muted-foreground">Delivery</span>
                   <span className="font-medium text-green-700">Free</span>
                 </div>

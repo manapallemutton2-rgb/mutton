@@ -96,7 +96,6 @@ def build_message(order: dict[str, Any], items: list[dict[str, Any]]) -> str:
         "",
         f"Subtotal: Rs.{subtotal}",
         f"Platform fee (2%): Rs.{_round(subtotal * 0.02)}",
-        f"GST (5%): Rs.{_round(subtotal * 0.05)}",
         f"Total: Rs.{_round(_amount(order.get('total')))} (Free delivery)",
         "",
         "We will deliver soon. Need help? Call 9030 90 1233.",

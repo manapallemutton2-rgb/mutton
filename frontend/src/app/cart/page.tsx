@@ -218,10 +218,6 @@ export default function CartPage() {
                     <span className="font-medium">INR {Math.round(priceBreakdown.platformFee)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">GST (5%)</span>
-                    <span className="font-medium">INR {Math.round(priceBreakdown.gst)}</span>
-                  </div>
-                  <div className="flex justify-between">
                     <span className="text-muted-foreground">Delivery</span>
                     <span className="font-medium text-green-700">Free</span>
                   </div>

@@ -44,7 +44,6 @@ export function buildOrderThankYouMessage(
     ``,
     `Subtotal: Rs.${Math.round(items.reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0))}`,
     `Platform fee (2%): Rs.${Math.round(items.reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0) * 0.02)}`,
-    `GST (5%): Rs.${Math.round(items.reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0) * 0.05)}`,
     `*Total: Rs.${Math.round(Number(order.total))}* (Free delivery)`,
     ``,
     `We will deliver soon. Need help? Call ${SHOP_DISPLAY_NUMBER}.`,
