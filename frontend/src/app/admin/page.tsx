@@ -2098,8 +2098,26 @@ function OrdersTab() {
 
   const isLoading = loadingCommunities || loadingOrders || loadingItems;
 
-  const doPrint = useCallback((mode: PrintMode, scope: PrintScope) => {
-    setPrintMode(mode);
+  // Refetch order items right before printing: a just-paid online order
+  // can land in the orders poll a beat before its items query refetch
+  // finishes, which printed receipts with blank item lines. Returns the
+  // freshest cached items (falls back to what's already loaded).
+  const freshItems = async (): Promise<OrderItem[]> => {
+    try {
+      await queryClient.refetchQueries({ queryKey: ["admin", "order_items"] });
+    } catch {
+      // fall through with whatever is loaded
+    }
+    const cached = queryClient.getQueriesData<OrderItem[]>({
+      queryKey: ["admin", "order_items"],
+    });
+    return cached[0]?.[1] ?? items;
+  };
+
+  const doPrint = useCallback(
+    async (mode: PrintMode, scope: PrintScope) => {
+      await freshItems();
+      setPrintMode(mode);
     setPrintScope(scope);
     if (mode === "thermal") document.body.classList.add("printing-thermal");
     setTimeout(() => {
@@ -2112,11 +2130,14 @@ function OrdersTab() {
         }, 1000);
       }, 500);
     }, 500);
-  }, []);
+    },
+    [freshItems],
+  );
 
   const doBtPrint = useCallback(
     async (order: Order) => {
-      const orderItems = items.filter((i) => i.order_id === order.id);
+      const currentItems = await freshItems();
+      const orderItems = currentItems.filter((i) => i.order_id === order.id);
       const receipt: ReceiptData = {
         orderNumber: order.order_number,
         customerName: order.customer_name,
@@ -2144,8 +2165,9 @@ function OrdersTab() {
 
   const doBtPrintBatch = useCallback(
     async (orders: Order[]) => {
+      const currentItems = await freshItems();
       const receipts: ReceiptData[] = orders.map((o) => {
-        const oItems = items.filter((i) => i.order_id === o.id);
+        const oItems = currentItems.filter((i) => i.order_id === o.id);
         return {
           orderNumber: o.order_number,
           customerName: o.customer_name,
