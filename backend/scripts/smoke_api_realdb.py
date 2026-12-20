@@ -12,6 +12,8 @@ to a NUMERIC column raising DataError) passed 29/29 while production
   * order-status cancel restores stock; un-cancel re-deducts
   * customer login is recorded; visitor ping stores the phone
   * daily-stats and customers endpoints answer from real rows
+  * paid-order completion inserts items from a staging row whose
+    items arrive as JSON text (the blank-receipt regression)
 
 SAFETY: refuses to run unless SMOKE_DATABASE_URL points at a database
 whose name contains "smoke". Create and destroy it around the run:
@@ -390,6 +392,76 @@ def main() -> int:
             and int(nonbuyer_count) == 0
             and int(cust.get("total_orders") or 0) >= 1,
             f"{res.status_code} buyer={buyer} nonbuyer={nonbuyer} total_orders={cust.get('total_orders')}",
+        )
+
+        # Paid-order completion regression: pending items come back from
+        # asyncpg as JSON TEXT (no jsonb codec on the pool). Completion
+        # must decode them and insert order_items (+ stock deduction).
+        async def _make_pending() -> None:
+            conn = await asyncpg.connect(SMOKE_URL)
+            try:
+                await conn.execute(
+                    """
+                    INSERT INTO pending_orders (
+                      phone, customer_name, flat_no, total, items,
+                      razorpay_order_id, payment_status
+                    ) VALUES ('9000000002', 'Smoke Paid', '102', 999.98,
+                              $1::jsonb, 'order_smoke_paid', 'pending')
+                    """,
+                    json.dumps(
+                        [
+                            {
+                                "product_id": product_id,
+                                "product_name": "Smoke Mutton",
+                                "unit": "kg",
+                                "price": 499.99,
+                                "quantity": 2,
+                            }
+                        ]
+                    ),
+                )
+            finally:
+                await conn.close()
+
+        asyncio.run(_make_pending())
+
+        async def _complete_paid():
+            from app.services.common import deduct_order_stock
+            from app.services.payments import STAGING_COLUMNS, create_order_from_pending
+
+            conn = await asyncpg.connect(SMOKE_URL)
+            try:
+                row = await conn.fetchrow(
+                    f"SELECT {STAGING_COLUMNS} FROM pending_orders "
+                    "WHERE razorpay_order_id = 'order_smoke_paid'"
+                )
+            finally:
+                await conn.close()
+            created = await create_order_from_pending(
+                dict(row), "pay_smoke123", None
+            )
+            if created:
+                await deduct_order_stock(created["orderId"])
+            return created
+
+        created = asyncio.run(_complete_paid())
+        paid_lines = (
+            asyncio.run(
+                _scalar(
+                    "SELECT COUNT(*) FROM order_items WHERE order_id = $1::uuid",
+                    created["orderId"],
+                )
+            )
+            if created
+            else 0
+        )
+        paid_stock = asyncio.run(
+            _scalar("SELECT stock FROM products WHERE id = $1::uuid", product_id)
+        )
+        check(
+            "paid completion inserts items (jsonb string) + deducts stock",
+            bool(created) and paid_lines == 1 and float(paid_stock) == 96.0,
+            f"created={created} lines={paid_lines} stock={paid_stock}",
         )
 
     passed = sum(1 for ok, _, _ in results if ok)

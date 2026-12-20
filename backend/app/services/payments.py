@@ -259,7 +259,11 @@ async def create_order_from_pending(
     Called exactly once per payment, after the atomic pending→completed claim,
     from either the webhook or the browser callback — never both.
     """
-    items = pending.get("items")
+    # pending["items"] arrives as JSON text (no jsonb codec on the pool);
+    # from_jsonb decodes it. The isinstance guard stays as a final shape
+    # check, but must run AFTER decoding — before, it quietly discarded
+    # every paid order's items.
+    items = db.from_jsonb(pending.get("items"))
     items = items if isinstance(items, list) else []
 
     async with db.transaction() as conn:

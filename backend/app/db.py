@@ -135,5 +135,19 @@ def to_jsonb(value: Any) -> str:
 
 
 def from_jsonb(value: Any) -> Any:
-    """Decode a ``jsonb`` column (asyncpg already returns Python objects)."""
+    """Decode a ``jsonb`` column value.
+
+    This pool registers no json/jsonb codec (see ``_init_connection``),
+    so asyncpg returns jsonb columns as raw JSON TEXT, not Python
+    objects — the previous assumption here is exactly what silently
+    dropped paid orders' items (``isinstance(str, list)`` is False).
+    Decode strings; pass anything else through unchanged.
+    """
+    if isinstance(value, str):
+        import json
+
+        try:
+            return json.loads(value)
+        except (ValueError, TypeError):
+            return value
     return value
