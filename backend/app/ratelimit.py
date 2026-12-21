@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import time
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
@@ -131,6 +132,15 @@ async def _db_hit(bucket: str, key: str, window: float) -> dict | None:
             _db_warned = True
             log.warning("rate_limits unavailable; falling back to in-memory windows")
         return None
+    # Opportunistic sweep so expired rows cannot grow the table forever
+    # (one row per bucket+key ever seen). ~1 in 200 hits pays for it.
+    if random.random() < 0.005:
+        try:
+            await db.execute(
+                "DELETE FROM rate_limits WHERE window_start < now() - interval '2 days'"
+            )
+        except Exception:  # noqa: BLE001 - cleanup must never break throttling
+            pass
     return row
 
 

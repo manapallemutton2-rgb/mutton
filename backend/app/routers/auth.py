@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import random
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -129,6 +130,14 @@ async def _distinct_phone_budget(ip: str, phone: str) -> float | None:
         ip,
         phone,
     )
+    # Opportunistic sweep: rows older than the 24h budget window are dead.
+    if random.random() < 0.02:
+        try:
+            await db.execute(
+                "DELETE FROM login_phones WHERE seen_at < now() - interval '2 days'"
+            )
+        except Exception:  # noqa: BLE001 - cleanup must never break login
+            pass
     return None
 
 

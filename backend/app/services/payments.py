@@ -419,8 +419,11 @@ async def create_razorpay_order(payload: dict[str, Any]) -> dict[str, Any]:
         idem_raw.strip()[:80] if isinstance(idem_raw, str) and idem_raw.strip() else None
     )
     if idem_key:
+        # Only a still-pending staging row may be replayed; a completed
+        # one's Razorpay order must never be handed out again.
         existing = await db.fetchrow(
-            "SELECT razorpay_order_id, total FROM pending_orders WHERE idempotency_key = $1",
+            "SELECT razorpay_order_id, total FROM pending_orders "
+            "WHERE idempotency_key = $1 AND payment_status = 'pending'",
             idem_key,
         )
         if existing:

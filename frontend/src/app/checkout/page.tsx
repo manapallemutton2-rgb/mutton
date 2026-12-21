@@ -14,6 +14,7 @@ import {
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
 import { CartItem, cartTotal, clearCart, getCart, stockQty } from "@/lib/cart";
+import { SIZE_OPTIONS } from "@/lib/product-sizes";
 import { getProducts } from "@/lib/api";
 import { calculatePriceBreakdown } from "@/lib/pricing";
 import { getPhone, getName, getCommunity } from "@/lib/session";
@@ -256,14 +257,21 @@ export default function CheckoutPage() {
         for (const i of items) {
           const lp = byId.get(i.product_id);
           if (!lp || lp.active === false) throw new Error(`"${i.name}" is no longer available. Please remove it and try again.`);
-          if (Math.abs(Number(lp.price) - Number(i.price)) > 0.009 && lp.unit === "kg") {
-            // kg base price changed; pack prices derive from it server-side.
+          // Cart price must still match the live price for this pack size
+          // (kg lines store the pack price; piece lines store the unit price).
+          const multiplier =
+            lp.unit === "kg"
+              ? (SIZE_OPTIONS.find((s) => s.label === i.unit)?.multiplier ?? 1)
+              : 1;
+          const expected = Math.round(Number(lp.price) * multiplier);
+          if (Math.abs(expected - Number(i.price)) > 0.5) {
+            throw new Error(`Price changed for "${i.name}". Please review your cart.`);
           }
           const need = stockQty(lp.unit, i.unit, i.quantity);
           if (lp.stock != null && need > Number(lp.stock)) throw new Error(`Only ${lp.stock} left for "${i.name}".`);
         }
       } catch (revalErr) {
-        if (revalErr instanceof Error && /no longer|Only .* left/.test(revalErr.message)) throw revalErr;
+        if (revalErr instanceof Error && /no longer|Only .* left|Price changed/.test(revalErr.message)) throw revalErr;
         // network hiccup fetching catalogue: server validation still applies.
       }
       const cartSig = items.map((i) => `${i.product_id}|${i.unit}|${i.quantity}|${i.price}`).join(",");
