@@ -128,6 +128,14 @@ def main() -> int:
         )
 
         # ------------------------------------------------- admin guard
+        # Login set an httpOnly cookie on this client; drop it so the
+        # "no token" checks below really send no credentials.
+        try:
+            import httpx as _httpx
+
+            client.cookies = _httpx.Cookies()
+        except Exception:
+            pass
         res = client.post("/api/admin/orders/delete-all", json={})
         check(
             "admin mutation without a token -> 401",
@@ -200,6 +208,12 @@ def main() -> int:
             f"{res.status_code} {body}",
         )
 
+        try:
+            import httpx as _httpx
+
+            client.cookies = _httpx.Cookies()
+        except Exception:
+            pass
         res = client.get("/api/orders/history?phone=9876543210")
         check(
             "order history without a token -> 401",
@@ -234,7 +248,11 @@ def main() -> int:
                   f"{res.status_code} {res.text[:60]}")
 
         # ----------------------------------------------- error hygiene
-        res = client.post("/api/orders/place", json={})
+        res = client.post(
+            "/api/orders/place",
+            json={},
+            headers={"Authorization": f"Bearer {customer_token}"},
+        )
         check(
             "bad order payload -> 400 with a message",
             res.status_code == 400 and "detail" in res.json(),
@@ -332,14 +350,22 @@ def main() -> int:
 
         # The WhatsApp endpoint used to take the whole message and the
         # destination number from the request body — a public spam gateway.
-        res = client.post("/api/whatsapp/send", json={"order_number": "no-such-order"})
+        res = client.post(
+            "/api/whatsapp/send",
+            json={"order_number": "no-such-order"},
+            headers={"Authorization": f"Bearer {customer_token}"},
+        )
         check(
             "whatsapp send for an unknown order -> 400",
             res.status_code == 400,
             f"{res.status_code} {res.text[:80]}",
         )
 
-        res = client.post("/api/whatsapp/send", json={"order_number": "x'; DROP TABLE orders;--"})
+        res = client.post(
+            "/api/whatsapp/send",
+            json={"order_number": "x'; DROP TABLE orders;--"},
+            headers={"Authorization": f"Bearer {customer_token}"},
+        )
         check(
             "whatsapp send with a hostile order number -> 400",
             res.status_code == 400,

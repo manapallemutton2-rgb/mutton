@@ -10,8 +10,9 @@ import hmac
 import logging
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
-from ..auth import ADMIN, ADMIN_TTL_SECONDS, issue_token
+from ..auth import ADMIN, ADMIN_TTL_SECONDS, issue_token, set_token_cookie
 from ..config import env
 from ..ratelimit import client_key, record_failure, reset, retry_after
 
@@ -44,7 +45,7 @@ async def admin_login(payload: dict, request: Request) -> dict:
     # Brute-force guard. Answered as a normal `{valid:false}` payload (not a
     # 4xx) so the existing login screen shows the message verbatim.
     key = client_key(request)
-    wait = retry_after(key)
+    wait = await retry_after(key)
     if wait is not None:
         return {
             "valid": False,
@@ -61,11 +62,11 @@ async def admin_login(payload: dict, request: Request) -> dict:
     id_ok = _safe_compare(admin_id, expected_id)
     pw_ok = _safe_compare(password, expected_password)
     if id_ok and pw_ok:
-        reset(key)
-        return {
-            "valid": True,
-            "token": issue_token(ADMIN, expected_id, ADMIN_TTL_SECONDS),
-        }
+        await reset(key)
+        token = issue_token(ADMIN, expected_id, ADMIN_TTL_SECONDS)
+        resp = JSONResponse({"valid": True, "token": token})
+        set_token_cookie(resp, request, token, ADMIN_TTL_SECONDS)
+        return resp
 
-    record_failure(key)
+    await record_failure(key)
     return {"valid": False, "error": "Invalid admin credentials"}

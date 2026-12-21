@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS orders (
   payment_method TEXT,
   email TEXT,
   fulfillment_status TEXT NOT NULL DEFAULT 'placed',
+  idempotency_key TEXT,
   razorpay_order_id TEXT,
   razorpay_payment_id TEXT,
   razorpay_signature TEXT,
@@ -97,6 +98,17 @@ CREATE TABLE IF NOT EXISTS orders (
 -- orders without a Razorpay id are unaffected.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_razorpay_order_id
   ON orders (razorpay_order_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_razorpay_payment_id
+  ON orders(razorpay_payment_id) WHERE razorpay_payment_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_idempotency_key
+  ON orders(idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_orders_phone_digits
+  ON orders ((right(regexp_replace(phone, '[^0-9]', '', 'g'), 10)));
 
 -- --------------------------------------------------------------- order_items
 CREATE TABLE IF NOT EXISTS order_items (
@@ -139,6 +151,30 @@ CREATE TABLE IF NOT EXISTS customer_logins (
   last_seen TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE INDEX IF NOT EXISTS idx_customer_logins_first_seen
+  ON customer_logins(first_seen DESC);
+
+CREATE INDEX IF NOT EXISTS idx_site_visitors_first_seen
+  ON site_visitors(first_seen DESC);
+
+-- --------------------------------------------------------------- rate limits
+-- Fixed-window counters shared across uvicorn workers (see ratelimit.py).
+CREATE TABLE IF NOT EXISTS rate_limits (
+  bucket TEXT NOT NULL,
+  key TEXT NOT NULL,
+  window_start TIMESTAMPTZ NOT NULL DEFAULT now(),
+  cnt INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (bucket, key)
+);
+
+-- Distinct-phone budget registry for customer login (see routers/auth.py).
+CREATE TABLE IF NOT EXISTS login_phones (
+  ip TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (ip, phone)
+);
+
 -- ------------------------------------------------------------- pending_orders
 -- Pre-payment staging. Checkout attempts are saved HERE before the customer
 -- pays, NOT in orders. This table deliberately has no order_number: failed or
@@ -161,11 +197,15 @@ CREATE TABLE IF NOT EXISTS pending_orders (
   razorpay_order_id TEXT NOT NULL,
   payment_status TEXT NOT NULL DEFAULT 'pending',
   razorpay_payment_id TEXT,
+  idempotency_key TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_orders_razorpay_order_id
   ON pending_orders (razorpay_order_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_pending_idempotency_key
+  ON pending_orders(idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 -- ------------------------------------------------------- order number trigger
 CREATE SEQUENCE IF NOT EXISTS order_number_seq START 1;

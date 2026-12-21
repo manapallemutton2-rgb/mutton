@@ -36,46 +36,66 @@ PUBLIC_SETTINGS = frozenset(
     }
 )
 
+async def _throttle_catalog(request: Request) -> None:
+    """Shared budget for the anonymous catalogue reads: cheap to serve one
+    at a time, but unthrottled hammering would saturate the pool."""
+    await ratelimit.enforce(
+        "catalog-read",
+        client_key(request),
+        240,
+        60.0,
+        "Too many requests. Please wait a moment and try again.",
+    )
+
+
 @router.get("/settings")
-async def get_settings() -> dict:
+async def get_settings(request: Request) -> dict:
+    await _throttle_catalog(request)
     rows = await db.fetch("SELECT key, value FROM settings")
     return {row["key"]: row["value"] for row in rows if row["key"] in PUBLIC_SETTINGS}
 
 
 @router.get("/products")
-async def get_products() -> list[dict]:
+async def get_products(request: Request) -> list[dict]:
     # Public catalogue: only active products. The admin panel asks /api/admin/*
     # for the full list including unpublished rows.
+    await _throttle_catalog(request)
     return await db.fetch(
         f"SELECT {PRODUCT_COLUMNS} FROM products WHERE active = TRUE "
-        "ORDER BY priority ASC NULLS LAST, name ASC"
+        "ORDER BY priority ASC NULLS LAST, name ASC LIMIT 2000"
     )
 
 
 @router.get("/categories")
-async def get_categories() -> list[dict]:
+async def get_categories(request: Request) -> list[dict]:
+    await _throttle_catalog(request)
     return await db.fetch(
         "SELECT id, name, slug, image_url, priority FROM categories "
-        "ORDER BY priority ASC NULLS LAST, name ASC"
+        "ORDER BY priority ASC NULLS LAST, name ASC LIMIT 200"
     )
 
 
 @router.get("/subcategories")
-async def get_subcategories() -> list[dict]:
+async def get_subcategories(request: Request) -> list[dict]:
+    await _throttle_catalog(request)
     return await db.fetch(
         "SELECT id, category_slug, name, slug, priority FROM subcategories "
-        "ORDER BY priority ASC NULLS LAST, name ASC"
+        "ORDER BY priority ASC NULLS LAST, name ASC LIMIT 500"
     )
 
 
 @router.get("/communities")
-async def get_communities() -> list[dict]:
-    return await db.fetch("SELECT id, name FROM communities ORDER BY name ASC")
+async def get_communities(request: Request) -> list[dict]:
+    await _throttle_catalog(request)
+    return await db.fetch("SELECT id, name FROM communities ORDER BY name ASC LIMIT 500")
 
 
 @router.get("/blocks")
-async def get_blocks() -> list[dict]:
-    return await db.fetch("SELECT id, community_id, name FROM blocks ORDER BY name ASC")
+async def get_blocks(request: Request) -> list[dict]:
+    await _throttle_catalog(request)
+    return await db.fetch(
+        "SELECT id, community_id, name FROM blocks ORDER BY name ASC LIMIT 2000"
+    )
 
 
 # ------------------------------------------------------------- order history
@@ -100,14 +120,14 @@ async def order_history(
     if not phone or phone != token_phone:
         raise HTTPException(status_code=403, detail="This is not your account.")
 
-    ratelimit.enforce(
+    await ratelimit.enforce(
         "orders-history-ip",
         client_key(request),
         20,
         60.0,
         "Too many requests. Please wait a moment.",
     )
-    ratelimit.enforce(
+    await ratelimit.enforce(
         "orders-history-token",
         token_phone,
         20,
@@ -115,16 +135,18 @@ async def order_history(
         "Too many requests. Please wait a moment.",
     )
 
+    # Last-10-digits match (functional index in 012): legacy rows may
+    # store +91/spaced formats while the token phone is normalised.
     orders = await db.fetch(
         """
         SELECT id, order_number, customer_name, community_name, block_name,
                flat_no, total, status, payment_status, created_at
           FROM orders
-         WHERE phone = $1
+         WHERE RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) = $1
          ORDER BY created_at DESC
          LIMIT 100
         """,
-        phone,
+        phone[-10:],
     )
     if not orders:
         return {"orders": []}

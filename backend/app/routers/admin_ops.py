@@ -21,12 +21,13 @@ import json
 import logging
 import re
 import secrets
-from datetime import datetime as _datetime
+from datetime import datetime as _datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageOps
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException
 
 from .. import db
@@ -234,7 +235,9 @@ async def _reclaim_image(image_url: str | None) -> None:
     try:
         remaining = await db.fetchval(
             """
-            SELECT (SELECT COUNT(*) FROM products   WHERE image_url = $1)
+            SELECT (SELECT COUNT(*) FROM products
+                     WHERE image_url = $1
+                        OR position($1 IN COALESCE(images, '')) > 0)
                  + (SELECT COUNT(*) FROM categories WHERE image_url = $1)
             """,
             image_url,
@@ -304,8 +307,8 @@ async def update_product(payload: dict) -> dict:
     # the catalogue at an arbitrary external origin.
     if "unit" in updates:
         unit = _clean(updates["unit"])
-        if unit and len(unit) > 20:
-            raise RuntimeError("Invalid unit")
+        if unit not in ("kg", "dozen", "piece", "tray"):
+            raise RuntimeError("Invalid unit. Allowed: kg, dozen, piece, tray")
         updates["unit"] = unit
     if "active" in updates:
         active = updates["active"]
@@ -548,7 +551,9 @@ async def upload_image(payload: dict) -> dict:
         raise RuntimeError("File too large. Maximum size is 10MB.")
 
     try:
-        content = base64.b64decode(b64, validate=False)
+        content = await anyio.to_thread.run_sync(
+            base64.b64decode, b64, validate=False
+        )
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError("Invalid upload data") from exc
 
@@ -560,7 +565,11 @@ async def upload_image(payload: dict) -> dict:
     # longest side and re-encode (JPEG q80; PNG kept when it has alpha).
     # 2400 (not 1200) keeps dense nutrition-label text legible when
     # zoomed. EXIF is dropped by re-encoding (strips location data).
-    content, content_type = _optimize_image(content, content_type)
+    # Pillow work is CPU-bound: keep it off the event loop so a large
+    # upload cannot freeze checkouts for its duration.
+    content, content_type = await anyio.to_thread.run_sync(
+        _optimize_image, content, content_type
+    )
 
     # Build the stored name ourselves. The caller's extension is discarded:
     # nginx serves /media/ with the type implied by the extension, so a client
@@ -570,13 +579,23 @@ async def upload_image(payload: dict) -> dict:
     # a filename from overwriting it).
     stem = _sanitize_file_name(file_name).lstrip(".")
     stem = re.sub(r"[^a-zA-Z0-9_-]", "", stem)[:60] or "image"
-    file_name = f"{stem}-{secrets.token_hex(4)}.{MIME_EXTENSION[content_type]}"
 
-    target = _bucket_dir() / file_name
-    try:
-        target.write_bytes(content)
-    except OSError as exc:
-        raise RuntimeError("Could not save the image") from exc
+    # Exclusive create with a wide random suffix: no silent overwrite of
+    # another product's image on the (unlikely) name collision.
+    target = None
+    for _attempt in range(3):
+        file_name = f"{stem}-{secrets.token_hex(12)}.{MIME_EXTENSION[content_type]}"
+        target = _bucket_dir() / file_name
+        try:
+            with target.open("xb") as fh:
+                fh.write(content)
+            break
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            raise RuntimeError("Could not save the image") from exc
+    else:
+        raise RuntimeError("Could not save the image")
 
     return {"publicUrl": image_url_for(file_name)}
 
@@ -632,7 +651,9 @@ async def update_settings(payload: dict) -> dict:
 
 @router.post("/communities/insert")
 async def insert_community(payload: dict) -> dict:
-    name = str(payload.get("name") or "")
+    name = str(payload.get("name") or "").strip()[:120]
+    if not name:
+        raise RuntimeError("Community name is required")
     await _run(db.execute("INSERT INTO communities (name) VALUES ($1)", name))
     return {"success": True}
 
@@ -693,7 +714,11 @@ async def delete_block(payload: dict) -> dict:
 @router.post("/categories/insert")
 async def insert_category(payload: dict) -> dict:
     name = _clean(payload.get("name"))
+    if not name:
+        raise RuntimeError("Category name is required")
     slug = _slugify(name)
+    if not slug:
+        raise RuntimeError("Category name is required")
 
     # JS: `d.priority === undefined || d.priority === "" ? null : Number(d.priority)`
     if "priority" not in payload or payload["priority"] == "":
@@ -857,6 +882,30 @@ async def delete_subcategory(payload: dict) -> dict:
 @router.post("/orders/delete")
 async def delete_order(payload: dict) -> dict:
     order_id = _require_uuid(payload.get("id"), "order id")
+    # Return stock for a live order before deleting; a cancelled order
+    # already had its stock restored at cancellation time.
+    row = await db.fetchrow(
+        "SELECT fulfillment_status FROM orders WHERE id = $1", order_id
+    )
+    if row and (row["fulfillment_status"] or "placed") != "cancelled":
+        items = await db.fetch(
+            """
+            SELECT product_id, unit, quantity FROM order_items
+             WHERE order_id = $1 AND product_id IS NOT NULL
+            """,
+            order_id,
+        )
+        units = await fetch_units([str(i["product_id"]) for i in items])
+        for item in items:
+            pid = str(item["product_id"])
+            converted = convert_quantity(
+                units.get(pid) or "kg",
+                str(item["unit"] or ""),
+                float(item["quantity"] or 0),
+            )
+            await db.execute(
+                "SELECT restore_product_stock($1::uuid, $2::numeric)", pid, converted
+            )
     await _run(db.execute("DELETE FROM orders WHERE id = $1", order_id))
     return {"success": True}
 
@@ -950,47 +999,55 @@ async def admin_list_order_items(order_ids: str = "") -> list[dict]:
 
 @router.get("/daily-stats")
 async def admin_daily_stats(date: str = "") -> dict:
-    """One day's visits / orders for the Stats tab date picker.
+    """One day's visits / orders for the Stats/Customer date pickers.
 
     Visits are NEW unique visitors whose first visit fell on that day —
     site_visitors keeps no per-day page-load history, and the anonymous
     browser id cannot be linked to a phone, so "visits without orders"
     is new visitors minus distinct customers ordering that day (the
-    same arithmetic as the all-time card, floored at 0). Day boundaries
-    use Asia/Kolkata to match the browser-local days the Orders
-    calendar already groups by.
+    same arithmetic as the all-time definition, floored at 0). Day
+    boundaries are Asia/Kolkata, applied as a half-open timestamptz
+    range so the created_at/first_seen indexes stay usable (the old
+    ``(ts AT TIME ZONE ...)::date = $1`` cast could not use them).
     """
     if not _DATE_RE.match(date or ""):
         raise RuntimeError("Invalid date")
     try:
-        # asyncpg infers a date parameter from the ::date cast and its
-        # encoder requires a real date object — passing the raw string
-        # raises DataError ("'str' object has no attribute 'toordinal'").
+        # asyncpg infers a date parameter from casts and its encoder
+        # requires datetime objects — the range params below are aware
+        # datetimes for the same reason.
         parsed_date = _datetime.strptime(date, "%Y-%m-%d").date()
     except ValueError:
         raise RuntimeError("Invalid date") from None
 
+    ist = timezone(timedelta(hours=5, minutes=30))
+    day_start = _datetime(parsed_date.year, parsed_date.month, parsed_date.day, tzinfo=ist)
+    day_end = day_start + timedelta(days=1)
+
     new_visitors = await db.fetchval(
         """
         SELECT COUNT(*) FROM site_visitors
-         WHERE (first_seen AT TIME ZONE 'Asia/Kolkata')::date = $1::date
+         WHERE first_seen >= $1 AND first_seen < $2
         """,
-        parsed_date,
+        day_start,
+        day_end,
     )
     row = await db.fetchrow(
         """
         SELECT COUNT(*) AS orders, COUNT(DISTINCT phone) AS customers
           FROM orders
-         WHERE (created_at AT TIME ZONE 'Asia/Kolkata')::date = $1::date
+         WHERE created_at >= $1 AND created_at < $2
         """,
-        parsed_date,
+        day_start,
+        day_end,
     )
     new_logins = await db.fetchval(
         """
         SELECT COUNT(*) FROM customer_logins
-         WHERE (first_seen AT TIME ZONE 'Asia/Kolkata')::date = $1::date
+         WHERE first_seen >= $1 AND first_seen < $2
         """,
-        parsed_date,
+        day_start,
+        day_end,
     )
     visitors = int(new_visitors or 0)
     customers = int(row["customers"]) if row else 0
@@ -1070,55 +1127,65 @@ async def admin_update_order_status(payload: dict) -> dict:
     if new_status not in FULFILLMENT_STATUSES:
         raise RuntimeError("Invalid status")
 
-    row = await db.fetchrow(
-        "SELECT fulfillment_status FROM orders WHERE id = $1", order_id
-    )
-    if row is None:
-        raise RuntimeError("Order not found")
-    old_status = row["fulfillment_status"] or "placed"
-    if old_status == new_status:
-        return {"success": True, "status": new_status}
-
-    if (new_status == "cancelled") != (old_status == "cancelled"):
-        restoring = new_status == "cancelled"
-        items = await db.fetch(
-            """
-            SELECT product_id, unit, quantity FROM order_items
-             WHERE order_id = $1 AND product_id IS NOT NULL
-            """,
+    # One transaction with a row lock: concurrent/retried calls
+    # serialise here, so stock restore/deduct can never run twice.
+    async with db.transaction() as conn:
+        row = await conn.fetchrow(
+            "SELECT fulfillment_status FROM orders WHERE id = $1 FOR UPDATE",
             order_id,
         )
-        units = await fetch_units([str(i["product_id"]) for i in items])
-        for item in items:
-            product_id = str(item["product_id"])
-            converted = convert_quantity(
-                units.get(product_id) or "kg",
-                str(item["unit"] or ""),
-                float(item["quantity"] or 0),
-            )
-            if restoring:
-                await db.fetchrow(
-                    "SELECT restore_product_stock($1::uuid, $2::numeric)",
-                    product_id,
-                    converted,
-                )
-            else:
-                result = await db.fetchrow(
-                    "SELECT * FROM deduct_product_stock($1::uuid, $2::numeric)",
-                    product_id,
-                    converted,
-                )
-                if not result or not result.get("success"):
-                    raise RuntimeError(
-                        "Not enough stock to restore this order. "
-                        "Add stock first, or keep it cancelled."
-                    )
+        if row is None:
+            raise RuntimeError("Order not found")
+        old_status = row["fulfillment_status"] or "placed"
+        if old_status == new_status:
+            return {"success": True, "status": new_status}
 
-    await db.execute(
-        "UPDATE orders SET fulfillment_status = $1 WHERE id = $2",
-        new_status,
-        order_id,
-    )
+        if (new_status == "cancelled") != (old_status == "cancelled"):
+            restoring = new_status == "cancelled"
+            items = await conn.fetch(
+                """
+                SELECT product_id, unit, quantity FROM order_items
+                 WHERE order_id = $1 AND product_id IS NOT NULL
+                """,
+                order_id,
+            )
+            units = {
+                str(r["id"]): r["unit"]
+                for r in await conn.fetch(
+                    "SELECT id, unit FROM products WHERE id = ANY($1::uuid[])",
+                    [str(i["product_id"]) for i in items],
+                )
+            }
+            for item in items:
+                product_id = str(item["product_id"])
+                converted = convert_quantity(
+                    units.get(product_id) or "kg",
+                    str(item["unit"] or ""),
+                    float(item["quantity"] or 0),
+                )
+                if restoring:
+                    await conn.fetchrow(
+                        "SELECT restore_product_stock($1::uuid, $2::numeric)",
+                        product_id,
+                        converted,
+                    )
+                else:
+                    result = await conn.fetchrow(
+                        "SELECT * FROM deduct_product_stock($1::uuid, $2::numeric)",
+                        product_id,
+                        converted,
+                    )
+                    if not result or not result.get("success"):
+                        raise RuntimeError(
+                            "Not enough stock to restore this order. "
+                            "Add stock first, or keep it cancelled."
+                        )
+
+        await conn.execute(
+            "UPDATE orders SET fulfillment_status = $1 WHERE id = $2",
+            new_status,
+            order_id,
+        )
     return {"success": True, "status": new_status}
 
 

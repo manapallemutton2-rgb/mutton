@@ -23,9 +23,13 @@ import math
 import re
 from typing import Any
 
-from fastapi import APIRouter, Request
+import asyncpg
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .. import db, ratelimit
+from ..auth import require_customer
 from ..ratelimit import client_key
 from ..services.common import UNIT_TO_KG, convert_quantity, fetch_units
 from ..services.pricing import calculate_price_breakdown, js_round
@@ -133,6 +137,8 @@ def _validate_items(items: list[Any]) -> list[dict[str, Any]]:
         # `converted` arithmetic against overflow.
         if quantity > 10_000:
             raise RuntimeError("Quantity is too large")
+        if -Decimal(str(quantity)).as_tuple().exponent > 2:
+            raise RuntimeError("Quantity can have at most 2 decimal places")
 
         cleaned.append(raw)
     return cleaned
@@ -214,10 +220,14 @@ async def _check_stock(priced: list[dict[str, Any]]) -> None:
 
 
 @router.post("/place")
-async def place_order(request: Request, payload: dict) -> dict:
+async def place_order(
+    request: Request,
+    payload: dict,
+    customer: dict = Depends(require_customer),
+) -> dict:
     # Throttle before the work: this endpoint runs stock deductions and writes
     # two tables, so it is the most expensive unauthenticated route we have.
-    ratelimit.enforce(
+    await ratelimit.enforce(
         "orders-place",
         client_key(request),
         PLACE_LIMIT,
@@ -234,6 +244,28 @@ async def place_order(request: Request, payload: dict) -> dict:
         raise RuntimeError("Orders are currently closed.")
 
     _validate_order(order)
+
+    # Token binding: the order must belong to the logged-in number, so a
+    # stolen/guessed number cannot be used to place fake COD orders.
+    token_phone = str(customer.get("s") or "")[-10:]
+    order_phone = (normalize_phone(order.get("phone")) or "")[-10:]
+    if not token_phone or order_phone != token_phone:
+        raise HTTPException(
+            status_code=403, detail="This order does not belong to your number."
+        )
+
+    # Idempotent replay: same key -> same order, never a duplicate.
+    idem_raw = payload.get("idempotency_key")
+    idem_key = (
+        idem_raw.strip()[:80] if isinstance(idem_raw, str) and idem_raw.strip() else None
+    )
+    if idem_key:
+        existing_number = await db.fetchval(
+            "SELECT order_number FROM orders WHERE idempotency_key = $1", idem_key
+        )
+        if existing_number:
+            return {"success": True, "orderNumber": existing_number}
+
     cleaned = _validate_items(items)
     priced, subtotal = await _price_items(cleaned)
     await _check_stock(priced)
@@ -249,89 +281,82 @@ async def place_order(request: Request, payload: dict) -> dict:
             f"Cash on Delivery is available only for orders above ₹{int(cod_min):,}."
         )
 
-    # 1. Create the order with the server-computed total. Every value is
-    #    coerced to a bounded string first — a dict/list here would reach
-    #    asyncpg and raise `ParameterType` (500 instead of 400).
-    #    `payment_method` is written explicitly rather than left NULL: the
-    #    admin splits the day into online vs cash, and NULL was what the old
-    #    app left behind for every cash order.
-    row = await db.fetchrow(
-        """
-        INSERT INTO orders (
-          phone, customer_name, flat_no, alt_phone, packing_note, email,
-          community_id, block_id, community_name, block_name,
-          total, status, payment_status, payment_method, fulfillment_status
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, $8::uuid, $9, $10, $11,
-                'pending', 'unpaid', 'cod', 'placed')
-        RETURNING id, order_number
-        """,
-        _clean_phone(order.get("phone")),
-        _as_text(order.get("customer_name"), "Name", 120),
-        _as_text(order.get("flat_no"), "Flat number", 40),
-        _clean_phone(order.get("alt_phone")),
-        _optional_text(order.get("packing_note"), 500),
-        _clean_email(order.get("email")),
-        _uuid_or_none(order.get("community_id")),
-        _uuid_or_none(order.get("block_id")),
-        _as_text(order.get("community_name"), "Community", 120),
-        _as_text(order.get("block_name"), "Block", 120),
-        breakdown["total"],
-    )
-    if row is None:
-        raise RuntimeError("Failed to create order")
-
-    order_id = row["id"]
-
-    # 2. Insert order items with server-side prices.
+    # Create + items + stock deduction in ONE transaction: a crash or a
+    # failed deduction rolls everything back (the previous manual
+    # compensating deletes/restores were defeated by a crash mid-flow).
+    # `payment_method` is written explicitly rather than left NULL: the
+    # admin splits the day into online vs cash, and NULL was what the old
+    # app left behind for every cash order.
     try:
-        await db.executemany(
-            """
-            INSERT INTO order_items (order_id, product_id, product_name, unit, price, quantity)
-            VALUES ($1, $2::uuid, $3, $4, $5, $6)
-            """,
-            [
-                (
-                    order_id,
-                    line["product_id"],
-                    line["product_name"],
-                    line["unit"],
-                    line["price"],
-                    line["quantity"],
+        async with db.transaction() as conn:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO orders (
+                  phone, customer_name, flat_no, alt_phone, packing_note, email,
+                  community_id, block_id, community_name, block_name,
+                  total, status, payment_status, payment_method, fulfillment_status,
+                  idempotency_key
                 )
-                for line in priced
-            ],
-        )
-    except Exception:
-        await db.execute("DELETE FROM orders WHERE id = $1", order_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, $8::uuid, $9, $10, $11,
+                        'pending', 'unpaid', 'cod', 'placed', $12)
+                RETURNING id, order_number
+                """,
+                _clean_phone(order.get("phone")),
+                _as_text(order.get("customer_name"), "Name", 120),
+                _as_text(order.get("flat_no"), "Flat number", 40),
+                _clean_phone(order.get("alt_phone")),
+                _optional_text(order.get("packing_note"), 500),
+                _clean_email(order.get("email")),
+                _uuid_or_none(order.get("community_id")),
+                _uuid_or_none(order.get("block_id")),
+                _as_text(order.get("community_name"), "Community", 120),
+                _as_text(order.get("block_name"), "Block", 120),
+                breakdown["total"],
+                idem_key,
+            )
+            if row is None:
+                raise RuntimeError("Failed to create order")
+
+            order_id = row["id"]
+            await conn.executemany(
+                """
+                INSERT INTO order_items (order_id, product_id, product_name, unit, price, quantity)
+                VALUES ($1, $2::uuid, $3, $4, $5, $6)
+                """,
+                [
+                    (
+                        order_id,
+                        line["product_id"],
+                        line["product_name"],
+                        line["unit"],
+                        line["price"],
+                        line["quantity"],
+                    )
+                    for line in priced
+                ],
+            )
+
+            for line in priced:
+                result = await conn.fetchrow(
+                    "SELECT * FROM deduct_product_stock($1::uuid, $2::numeric)",
+                    line["product_id"],
+                    line["converted"],
+                )
+                if not result or not result.get("success"):
+                    product_name = (result or {}).get("product_name") or line["product_name"]
+                    available = (result or {}).get("available") or 0
+                    raise RuntimeError(
+                        f'Insufficient stock for "{product_name}". Only {available} available.'
+                    )
+    except asyncpg.UniqueViolationError:
+        # Idempotency race: a concurrent retry with the same key won.
+        if idem_key:
+            existing_number = await db.fetchval(
+                "SELECT order_number FROM orders WHERE idempotency_key = $1", idem_key
+            )
+            if existing_number:
+                return {"success": True, "orderNumber": existing_number}
         raise
-
-    # 3. Deduct stock. On failure remove BOTH the items and the order row —
-    #    the old code left orphaned order_items behind.
-    deducted: list[tuple[str, float]] = []
-
-    async def rollback() -> None:
-        for product_id, qty in deducted:
-            await db.execute(
-                "SELECT restore_product_stock($1::uuid, $2::numeric)", product_id, qty
-            )
-        await db.execute("DELETE FROM order_items WHERE order_id = $1", order_id)
-        await db.execute("DELETE FROM orders WHERE id = $1", order_id)
-
-    for line in priced:
-        result = await db.fetchrow(
-            "SELECT * FROM deduct_product_stock($1::uuid, $2::numeric)",
-            line["product_id"],
-            line["converted"],
-        )
-        if not result or not result.get("success"):
-            await rollback()
-            product_name = (result or {}).get("product_name") or line["product_name"]
-            available = (result or {}).get("available") or 0
-            raise RuntimeError(
-                f'Insufficient stock for "{product_name}". Only {available} available.'
-            )
-        deducted.append((line["product_id"], line["converted"]))
 
     return {"success": True, "orderNumber": row["order_number"]}
 

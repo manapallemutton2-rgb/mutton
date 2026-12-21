@@ -30,7 +30,7 @@ VISITOR_LIMIT, VISITOR_WINDOW = 10, 60.0
 
 @router.post("/visit")
 async def record_site_visit(request: Request, payload: dict | None = None) -> dict:
-    ratelimit.enforce(
+    await ratelimit.enforce(
         "site-visit",
         client_key(request),
         VISIT_LIMIT,
@@ -61,7 +61,7 @@ async def record_site_visit(request: Request, payload: dict | None = None) -> di
 
 @router.post("/visitor")
 async def record_site_visitor(request: Request, payload: dict) -> dict:
-    ratelimit.enforce(
+    await ratelimit.enforce(
         "site-visitor",
         client_key(request),
         VISITOR_LIMIT,
@@ -100,7 +100,7 @@ async def record_site_visitor(request: Request, payload: dict) -> dict:
 @router.get("/visitor-count")
 async def get_site_visitor_count() -> dict:
     # Cheap but not free (a full COUNT on a growing table); bound it too.
-    ratelimit.enforce(
+    await ratelimit.enforce(
         "site-visitor-count",
         "global",
         120,

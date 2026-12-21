@@ -25,9 +25,10 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Cookie, Header, HTTPException, Request
 
 from .. import db, ratelimit
+from ..auth import ADMIN, CUSTOMER, extract_token, verify_token
 from ..clients import get_http_client
 from ..config import env
 from ..ratelimit import client_key
@@ -129,21 +130,34 @@ async def _load_order(order_number: str) -> tuple[dict[str, Any], list[dict[str,
 
 
 @router.post("/send")
-async def send_order_whatsapp(request: Request, payload: dict) -> dict:
+async def send_order_whatsapp(
+    request: Request,
+    payload: dict,
+    authorization: str | None = Header(default=None),
+    mm_token: str | None = Cookie(default=None),
+) -> dict:
     order_number = payload.get("order_number")
     if not isinstance(order_number, str) or not ORDER_NUMBER_RE.match(order_number.strip()):
         raise RuntimeError("Invalid order")
     order_number = order_number.strip()
 
+    # Auth first: the response carries the full message (name, address,
+    # items, total), and sends cost real money — an order number alone
+    # (sequential MM###) must never be enough. Customers may only act on
+    # their own orders (token phone == order phone); admins any.
+    token_payload = verify_token(extract_token(authorization, mm_token))
+    if token_payload is None or token_payload.get("k") not in (ADMIN, CUSTOMER):
+        raise HTTPException(status_code=401, detail="Please log in first.")
+
     address = client_key(request)
-    ratelimit.enforce(
+    await ratelimit.enforce(
         "whatsapp-ip",
         address,
         SEND_IP_LIMIT,
         SEND_IP_WINDOW,
         "Too many requests. Please wait a moment and try again.",
     )
-    ratelimit.enforce(
+    await ratelimit.enforce(
         "whatsapp-order",
         order_number,
         SEND_ORDER_LIMIT,
@@ -155,6 +169,14 @@ async def send_order_whatsapp(request: Request, payload: dict) -> dict:
     if loaded is None:
         raise RuntimeError("Invalid order")
     order, items = loaded
+
+    if token_payload.get("k") == CUSTOMER:
+        token_phone = str(token_payload.get("s") or "")[-10:]
+        order_phone = "".join(ch for ch in str(order.get("phone") or "") if ch.isdigit())[-10:]
+        if not token_phone or token_phone != order_phone:
+            raise HTTPException(
+                status_code=403, detail="This order does not belong to your number."
+            )
 
     # The message is derived from the stored order, never from the request body.
     message = build_message(order, items)

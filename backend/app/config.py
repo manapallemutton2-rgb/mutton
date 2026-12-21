@@ -170,6 +170,22 @@ def validate_secrets() -> None:
     webhook_secret = env("RAZORPAY_WEBHOOK_SECRET")
     if webhook_secret:
         _reject_placeholder("RAZORPAY_WEBHOOK_SECRET", webhook_secret)
+    if env("RAZORPAY_KEY_ID") and not webhook_secret:
+        # With Razorpay configured but no webhook secret, every captured
+        # payment would 500 at the webhook and never become an order —
+        # fail at boot instead of discovering it from paid customers.
+        raise RuntimeError(
+            "RAZORPAY_WEBHOOK_SECRET is not set in .env while Razorpay keys "
+            "are configured. Online payments would never complete."
+        )
+    if env("RAZORPAY_KEY_ID") and not webhook_secret:
+        # With Razorpay configured but no webhook secret, every captured
+        # payment would 500 at the webhook and never become an order —
+        # fail at boot instead of discovering it from paid customers.
+        raise RuntimeError(
+            "RAZORPAY_WEBHOOK_SECRET is not set in .env while Razorpay keys "
+            "are configured. Online payments would never complete."
+        )
 
 
 # --------------------------------------------------------------- media

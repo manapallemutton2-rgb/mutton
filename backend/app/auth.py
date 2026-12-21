@@ -19,7 +19,7 @@ import json
 import time
 from typing import Any
 
-from fastapi import Header, HTTPException
+from fastapi import Cookie, Header, HTTPException, Request, Response
 
 from .config import admin_fingerprint, session_secret
 
@@ -103,8 +103,37 @@ def _bearer(authorization: str | None) -> str | None:
     return value
 
 
+def extract_token(
+    authorization: str | None, cookie_token: str | None = None
+) -> str | None:
+    """Bearer header first (API clients/tests), then the httpOnly cookie
+    the browser logins set — so the web app never needs the token in JS
+    storage at all."""
+    return _bearer(authorization) or (cookie_token or None)
+
+
+def set_token_cookie(resp: Response, request: Request, token: str, ttl: int) -> None:
+    secure = request.url.scheme == "https" or (
+        (request.headers.get("x-forwarded-proto") or "").lower() == "https"
+    )
+    resp.set_cookie(
+        "mm_token",
+        token,
+        max_age=ttl,
+        path="/",
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+    )
+
+
+def clear_token_cookie(resp: Response) -> None:
+    resp.delete_cookie("mm_token", path="/")
+
+
 def require_admin(
     authorization: str | None = Header(default=None),
+    mm_token: str | None = Cookie(default=None),
 ) -> dict[str, Any]:
     """FastAPI dependency: reject the request unless a valid admin token is
     presented. Every mutating admin route declares this.
@@ -114,7 +143,7 @@ def require_admin(
     of its 12-hour lifetime, which is exactly the wrong outcome when the
     password is being rotated because it leaked.
     """
-    payload = verify_token(_bearer(authorization))
+    payload = verify_token(extract_token(authorization, mm_token))
     if payload is None or payload.get("k") != ADMIN:
         raise HTTPException(
             status_code=401,
@@ -133,10 +162,11 @@ def require_admin(
 
 def require_customer(
     authorization: str | None = Header(default=None),
+    mm_token: str | None = Cookie(default=None),
 ) -> dict[str, Any]:
     """FastAPI dependency: require a valid customer token (used for order
     history so one phone number cannot read another customer's orders)."""
-    payload = verify_token(_bearer(authorization))
+    payload = verify_token(extract_token(authorization, mm_token))
     if payload is None or payload.get("k") != CUSTOMER:
         raise HTTPException(
             status_code=401,

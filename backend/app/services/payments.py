@@ -26,12 +26,14 @@ import time
 import uuid as uuidlib
 from typing import Any
 
+import asyncpg
 import httpx
+from decimal import Decimal
 
 from .. import db
 from ..clients import get_http_client
 from ..config import razorpay_credentials
-from ..services.common import deduct_order_stock, wait_for_paid_order
+from ..services.common import convert_quantity, deduct_order_stock, wait_for_paid_order
 from ..services.pricing import calculate_price_breakdown, js_round
 from ..routers.auth import normalize_phone
 
@@ -149,13 +151,15 @@ async def validate_items_and_price(
         products_by_id = {str(row["id"]): row for row in rows}
 
     for item in items:
-        if not item or not isinstance(item.get("product_id"), str) or not item["product_id"]:
+        if not isinstance(item, dict) or not isinstance(item.get("product_id"), str) or not item["product_id"]:
             raise RuntimeError("Invalid cart item")
         quantity = item.get("quantity")
         if isinstance(quantity, bool) or not isinstance(quantity, (int, float)):
             raise RuntimeError(f'Invalid quantity for "{item.get("product_name")}"')
         quantity = float(quantity)
         if quantity != quantity or quantity in (float("inf"), float("-inf")) or quantity <= 0:
+            raise RuntimeError(f'Invalid quantity for "{item.get("product_name")}"')
+        if -Decimal(str(quantity)).as_tuple().exponent > 2:
             raise RuntimeError(f'Invalid quantity for "{item.get("product_name")}"')
         if quantity > MAX_QUANTITY_PER_LINE:
             raise RuntimeError(f'Quantity is too large for "{item.get("product_name")}"')
@@ -317,6 +321,35 @@ async def create_order_from_pending(
 
         if items:
             await _insert_order_items(conn, order["id"], items)
+            # Deduct stock INSIDE this transaction: a crash after commit
+            # can no longer leave a paid order whose stock was never
+            # deducted (the old post-commit deduction was never retried
+            # because retries saw the staging row already completed).
+            units = {
+                str(r["id"]): r["unit"]
+                for r in await conn.fetch(
+                    "SELECT id, unit FROM products WHERE id = ANY($1::uuid[])",
+                    [str(i.get("product_id")) for i in items if i.get("product_id")],
+                )
+            }
+            for i in items:
+                pid = i.get("product_id")
+                if not pid:
+                    continue
+                converted = convert_quantity(
+                    units.get(str(pid)) or "kg",
+                    i.get("unit"),
+                    float(i.get("quantity") or 0),
+                )
+                res = await conn.fetchrow(
+                    "SELECT * FROM deduct_product_stock($1::uuid, $2::numeric)",
+                    str(pid),
+                    converted,
+                )
+                if not res or not res.get("success"):
+                    raise RuntimeError(
+                        f'Insufficient stock for "{i.get("product_name")}".'
+                    )
 
     return {"orderId": order["id"], "orderNumber": order["order_number"]}
 
@@ -360,7 +393,7 @@ async def create_razorpay_order(payload: dict[str, Any]) -> dict[str, Any]:
     if len(items) > MAX_CART_ITEMS:
         raise RuntimeError("Cart is too large")
     if (
-        not order
+        not isinstance(order, dict)
         or not isinstance(order.get("phone"), str)
         or not order["phone"].strip()
         or not isinstance(order.get("customer_name"), str)
@@ -385,6 +418,25 @@ async def create_razorpay_order(payload: dict[str, Any]) -> dict[str, Any]:
         raise RuntimeError("Invalid amount")
     receipt = f"rcpt_{int(time.time() * 1000)}"
 
+    # Idempotent replay: same key -> same Razorpay order, no duplicate
+    # gateway order or staging row on client retries.
+    idem_raw = payload.get("idempotency_key")
+    idem_key = (
+        idem_raw.strip()[:80] if isinstance(idem_raw, str) and idem_raw.strip() else None
+    )
+    if idem_key:
+        existing = await db.fetchrow(
+            "SELECT razorpay_order_id, total FROM pending_orders WHERE idempotency_key = $1",
+            idem_key,
+        )
+        if existing:
+            return {
+                "orderId": existing["razorpay_order_id"],
+                "amount": js_round(float(existing["total"]) * 100),
+                "currency": "INR",
+                "keyId": key_id,
+            }
+
     res = await _rp_call(
         "POST",
         "/orders",
@@ -407,29 +459,45 @@ async def create_razorpay_order(payload: dict[str, Any]) -> dict[str, Any]:
     # complete it even if the browser never calls back. The MM order number is
     # only generated when the real orders row is inserted after the money is
     # confirmed, so failed/abandoned payments never get an MM number.
-    await db.execute(
-        """
-        INSERT INTO pending_orders (
-          phone, customer_name, flat_no, alt_phone, packing_note, email,
-          community_id, block_id, community_name, block_name,
-          total, items, razorpay_order_id, payment_status
+    try:
+        await db.execute(
+            """
+            INSERT INTO pending_orders (
+              phone, customer_name, flat_no, alt_phone, packing_note, email,
+              community_id, block_id, community_name, block_name,
+              total, items, razorpay_order_id, payment_status, idempotency_key
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, 'pending', $14)
+            """,
+            _clean_phone(order.get("phone")),
+            order.get("customer_name"),
+            order.get("flat_no"),
+            _clean_phone(order.get("alt_phone")),
+            order.get("packing_note"),
+            _clean_email(order.get("email")),
+            order.get("community_id"),
+            order.get("block_id"),
+            order.get("community_name"),
+            order.get("block_name"),
+            server_total,
+            db.to_jsonb(normalized),
+            rzp_order.get("id"),
+            idem_key,
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, 'pending')
-        """,
-        _clean_phone(order.get("phone")),
-        order.get("customer_name"),
-        order.get("flat_no"),
-        _clean_phone(order.get("alt_phone")),
-        order.get("packing_note"),
-        _clean_email(order.get("email")),
-        order.get("community_id"),
-        order.get("block_id"),
-        order.get("community_name"),
-        order.get("block_name"),
-        server_total,
-        db.to_jsonb(normalized),
-        rzp_order.get("id"),
-    )
+    except asyncpg.UniqueViolationError:
+        if idem_key:
+            existing = await db.fetchrow(
+                "SELECT razorpay_order_id, total FROM pending_orders WHERE idempotency_key = $1",
+                idem_key,
+            )
+            if existing:
+                return {
+                    "orderId": existing["razorpay_order_id"],
+                    "amount": js_round(float(existing["total"]) * 100),
+                    "currency": "INR",
+                    "keyId": key_id,
+                }
+        raise
 
     return {
         "orderId": rzp_order.get("id"),
@@ -447,10 +515,10 @@ async def place_paid_order(payload: dict[str, Any]) -> dict[str, Any]:
     items = payload.get("items")
     payment = payload.get("payment")
 
-    if not order or not isinstance(items, list) or len(items) == 0:
+    if not isinstance(order, dict) or not isinstance(items, list) or len(items) == 0:
         raise RuntimeError("Invalid order data")
     if (
-        not payment
+        not isinstance(payment, dict)
         or not isinstance(payment.get("razorpay_order_id"), str)
         or not isinstance(payment.get("razorpay_payment_id"), str)
         or not isinstance(payment.get("razorpay_signature"), str)
@@ -588,12 +656,14 @@ async def place_paid_order(payload: dict[str, Any]) -> dict[str, Any]:
         order_number = updated.get("order_number")
         # order_items were already inserted before payment — nothing to insert.
 
-    # Deduct stock. The payment is captured and the order is saved, so a stock
-    # problem must NOT delete the order — log it for manual handling instead.
-    try:
-        await deduct_order_stock(order_id)
-    except Exception as stock_err:  # noqa: BLE001
-        log.error("Stock deduction failed for paid order %s: %s", order_number, stock_err)
+    # Staging path already deducted inside the completion transaction.
+    # Legacy placeholder orders (items pre-inserted) still deduct here;
+    # a stock problem must NOT delete the paid order — log it instead.
+    if not staging:
+        try:
+            await deduct_order_stock(order_id)
+        except Exception as stock_err:  # noqa: BLE001
+            log.error("Stock deduction failed for paid order %s: %s", order_number, stock_err)
 
     return {"success": True, "orderNumber": order_number}
 
@@ -684,14 +754,7 @@ async def handle_razorpay_webhook(raw_body: bytes, signature: str) -> tuple[int,
 
         created = await create_order_from_pending(staging, payment_id, None)
         if created:
-            try:
-                await deduct_order_stock(created["orderId"])
-            except Exception as stock_err:  # noqa: BLE001
-                log.error(
-                    "stock deduction failed for paid order %s: %s",
-                    created["orderNumber"],
-                    stock_err,
-                )
+            # Stock was deducted inside the completion transaction.
             return 200, "ok"
 
         # The browser callback claimed it and is inserting right now — wait for it.
