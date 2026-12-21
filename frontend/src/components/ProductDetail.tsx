@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { lockScroll, unlockScroll } from "@/lib/scroll-lock";
+import { useFocusTrap } from "@/lib/focus-trap";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-react";
 import { addToCart, getCart } from "@/lib/cart";
@@ -40,6 +41,7 @@ export function ProductDetail({
   const touchX = useRef<number | null>(null);
   const swipedRef = useRef(false);
   const midRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [showScrollHint, setShowScrollHint] = useState(false);
 
   // Show the little down-arrow only while the middle (name/price/
@@ -85,6 +87,9 @@ export function ProductDetail({
   const outOfStock = p.stock != null && inCartForSize * multiplier >= p.stock;
   const wouldExceed = p.stock != null && cartKg > p.stock;
 
+  // Trap Tab inside the popup (paused while the nested lightbox is open).
+  useFocusTrap(dialogRef, !lightboxOpen);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Lightbox handles Esc while it is open (nested above this popup).
@@ -124,6 +129,7 @@ export function ProductDetail({
       aria-label={p.name}
     >
       <div
+        ref={dialogRef}
         className="flex h-[92dvh] max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-card shadow-2xl sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >

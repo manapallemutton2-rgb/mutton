@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { lockScroll, unlockScroll } from "@/lib/scroll-lock";
+import { useFocusTrap } from "@/lib/focus-trap";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, X } from "lucide-react";
 
@@ -21,6 +22,8 @@ export function ImageLightbox({
 }) {
   const [current, setCurrent] = useState(index);
   const [zoomed, setZoomed] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(rootRef, images.length > 0);
 
   useEffect(() => {
     setCurrent(index);
@@ -61,6 +64,7 @@ export function ImageLightbox({
   // fixed overlay inside the card's box instead of the full screen.
   return createPortal(
     <div
+      ref={rootRef}
       className="fixed inset-0 z-50 flex flex-col bg-black/95"
       onClick={onClose}
       role="dialog"

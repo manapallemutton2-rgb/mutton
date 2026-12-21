@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { getRole, type UserRole } from "@/lib/session";
+import { getMe } from "@/lib/api";
 import { useSettings } from "@/lib/use-settings";
 import { MaintenanceScreen } from "@/components/MaintenanceScreen";
 import { BtPrinterButton } from "@/components/BtPrinterButton";
@@ -24,6 +25,12 @@ function useSessionRole(): UserRole | null {
   useEffect(() => {
     const sync = () => setRole(getRole());
     sync();
+    // Validate an "admin" claim against the server once: a forged
+    // localStorage role must not even bypass the maintenance screen.
+    // On 401 api.ts clears the session and dispatches session-updated.
+    if (getRole() === "admin") {
+      getMe().catch(() => {});
+    }
     window.addEventListener("session-updated", sync);
     window.addEventListener("storage", sync);
     return () => {

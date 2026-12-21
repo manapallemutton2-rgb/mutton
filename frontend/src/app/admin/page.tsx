@@ -9,8 +9,6 @@ import {
   ChevronLeft,
   ChevronRight,
   BarChart3,
-  TrendingUp,
-  Users,
   IndianRupee,
   Power,
   PowerOff,
@@ -20,26 +18,10 @@ import {
   Trash2,
   Download,
   Package,
-  Calendar,
   Search,
   Loader2,
   X,
 } from "lucide-react";
-import {
-  BarChart,
-  Bar,
-  LineChart,
-  Line,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-} from "recharts";
 import { AppHeader } from "@/components/AppHeader";
 import { ConfirmProvider, useConfirm } from "@/components/ConfirmProvider";
 import { getPhone, getRole } from "@/lib/session";
@@ -70,13 +52,10 @@ import {
   adminDeleteAllOrders,
   adminUploadImage,
   adminDeleteStorageImage,
-  adminListOrders,
-  adminListOrderItems,
   adminListProducts,
   productImages,
   adminDailyStats,
   adminCustomers,
-  getSettings,
   getCategories,
   getSubcategories,
   getCommunities,
@@ -84,67 +63,16 @@ import {
 } from "@/lib/api";
 import { usePageTitle } from "@/lib/use-page-title";
 import { unitToKg } from "@/lib/cart";
-
-type Product = {
-  id: string;
-  name: string;
-  unit: string;
-  price: number;
-  active: boolean;
-  category: string;
-  subcategory?: string | null;
-  image_url?: string | null;
-  images?: string | null;
-  stock?: number | null;
-  priority?: number | null;
-  description?: string | null;
-};
-type Category = {
-  id: string;
-  name: string;
-  slug: string;
-  priority?: number | null;
-  image_url?: string | null;
-  created_at?: string;
-};
-type Subcategory = {
-  id: string;
-  category_slug: string;
-  name: string;
-  slug: string;
-  priority?: number | null;
-};
-
-type Community = { id: string; name: string };
-type Block = { id: string; community_id: string; name: string };
-type Order = {
-  id: string;
-  order_number: string;
-  phone: string;
-  customer_name: string;
-  flat_no: string;
-  alt_phone: string | null;
-  packing_note: string | null;
-  community_name: string;
-  block_name: string;
-  total: number;
-  status: string;
-  payment_status: string;
-  email: string | null;
-  fulfillment_status: string;
-  created_at: string;
-};
-type OrderItem = {
-  id: string;
-  order_id: string;
-  product_id?: string | null;
-  product_name: string;
-  unit: string;
-  price: number;
-  quantity: number;
-};
-
-const ORDERS_PER_PAGE = 50;
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type { Block, Category, Community, Order, OrderItem, Product, Subcategory } from "@/lib/admin-types";
+import { ORDERS_PER_PAGE } from "@/lib/admin-types";
+import { unitCount, categorizeProduct, todayDateString, formatDDMMYYYY, isSameDay, countOrdersByDay, EMPTY_COUNTS, isPaidOnline, sumOf, csvSafe, splitByPayment } from "@/lib/admin-helpers";
+import { PaymentBadge, DateCalendarPicker, MonthCalendar, AdminQueryError } from "./shared";
+import { useAdminOrderItems, useAdminOrders, useAdminProducts, adminOrderItemsQuery } from "@/lib/admin-data";
+import { useSettings } from "@/lib/use-settings";
+import { PrintSheet, ThermalSheet, type PrintMode, type PrintScope } from "./print-sheets";
+import dynamic from "next/dynamic";
+const StatsTab = dynamic(() => import("./stats-tab").then((m) => m.StatsTab), { ssr: false, loading: () => <div className="p-6 text-muted-foreground">Loading stats…</div> });
 
 type Tab =
   | "stats"
@@ -236,603 +164,6 @@ export default function AdminPage() {
   );
 }
 
-function unitCount(unit: string, quantity: number): number {
-  if (unit === "piece") return quantity;
-  if (unit === "dozen") return quantity * 12;
-  if (unit === "tray") return quantity * 30;
-  return 0;
-}
-
-const CHART_COLORS = [
-  "#e11d48",
-  "#2563eb",
-  "#16a34a",
-  "#f59e0b",
-  "#8b5cf6",
-  "#06b6d4",
-  "#f97316",
-  "#ec4899",
-];
-
-/* ---------------- Stats ---------------- */
-function StatsTab() {
-  const { data: allOrders = [], isLoading: loadingOrders } = useQuery<Order[]>({
-    queryKey: ["admin", "orders"],
-    queryFn: async () => {
-      try {
-        const rows = await adminListOrders();
-        // Cancelled orders are excluded from every headline number: they
-        // produced no revenue and their stock was returned.
-        return rows.filter(
-          (o) =>
-            (o.payment_status === "paid" || o.payment_status === "unpaid") &&
-            o.fulfillment_status !== "cancelled",
-        ) as Order[];
-      } catch (err) {
-        console.error("Failed to load orders:", err);
-        return [];
-      }
-    },
-    staleTime: 60_000,
-  });
-
-  const { data: items = [], isLoading: loadingItems } = useQuery<OrderItem[]>({
-    // Keyed on the order set (count + newest id) so a newly polled order
-    // triggers a refetch — without embedding thousands of ids in the key,
-    // which React Query would re-serialise on every render.
-    queryKey: ["admin", "order_items", allOrders.length, allOrders[0]?.id ?? ""],
-    queryFn: async () => {
-      const orderIds = allOrders.map((o) => o.id);
-      if (orderIds.length === 0) return [];
-      try {
-        return (await adminListOrderItems({ orderIds })) as OrderItem[];
-      } catch (err) {
-        console.error("Failed to load order items:", err);
-        return [];
-      }
-    },
-    staleTime: 60_000,
-  });
-
-  const { data: products = [], isLoading: loadingProducts } = useQuery<Product[]>({
-    queryKey: ["admin", "products"],
-    queryFn: async () => {
-      try {
-        const rows = await adminListProducts();
-        return [...rows].sort((a, b) => a.name.localeCompare(b.name)) as Product[];
-      } catch (err) {
-        console.error("Failed to load products:", err);
-        return [];
-      }
-    },
-    staleTime: 300_000,
-  });
-
-  if (loadingOrders || loadingItems || loadingProducts)
-    return (
-      <div className="space-y-3">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="animate-pulse rounded-lg border bg-card p-4">
-            <div className="h-4 w-1/3 rounded bg-muted" />
-            <div className="mt-2 h-3 w-1/2 rounded bg-muted" />
-          </div>
-        ))}
-      </div>
-    );
-
-  // Overall stats
-  const totalOrders = allOrders.length;
-  const totalRevenue = Math.round(allOrders.reduce((s, o) => s + Number(o.total), 0));
-  const uniqueCustomers = new Set(allOrders.map((o) => o.phone)).size;
-  const avgOrderValue = totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0;
-
-  // Per community stats
-  const communityMap = new Map<string, Order[]>();
-  allOrders.forEach((o) => {
-    const existing = communityMap.get(o.community_name) || [];
-    existing.push(o);
-    communityMap.set(o.community_name, existing);
-  });
-
-  const communityStats = Array.from(communityMap.entries())
-    .map(([name, orders]) => ({
-      name,
-      orders: orders.length,
-      revenue: Math.round(orders.reduce((s, o) => s + Number(o.total), 0)),
-      customers: new Set(orders.map((o) => o.phone)).size,
-    }))
-    .sort((a, b) => b.revenue - a.revenue);
-
-  // Per block stats (across all communities)
-  const blockMap = new Map<string, Order[]>();
-  allOrders.forEach((o) => {
-    const key = `${o.community_name} / ${o.block_name}`;
-    const existing = blockMap.get(key) || [];
-    existing.push(o);
-    blockMap.set(key, existing);
-  });
-
-  const blockStats = Array.from(blockMap.entries())
-    .map(([name, orders]) => ({
-      name,
-      orders: orders.length,
-      revenue: Math.round(orders.reduce((s, o) => s + Number(o.total), 0)),
-      customers: new Set(orders.map((o) => o.phone)).size,
-    }))
-    .sort((a, b) => b.revenue - a.revenue);
-
-  // Today's stats
-  const today = new Date().toDateString();
-  const todayOrders = allOrders.filter((o) => new Date(o.created_at).toDateString() === today);
-  const todayRevenue = Math.round(todayOrders.reduce((s, o) => s + Number(o.total), 0));
-
-  // --- Chart Data ---
-
-  // Daily revenue for last 14 days - split by Mutton / Chicken / Other (Line Chart)
-  const dailyRevenueMap = new Map<
-    string,
-    {
-      mutton: number;
-      chicken: number;
-      other: number;
-      mOrders: number;
-      cOrders: number;
-      oOrders: number;
-    }
-  >();
-  for (let i = 13; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    const key = d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
-    dailyRevenueMap.set(key, {
-      mutton: 0,
-      chicken: 0,
-      other: 0,
-      mOrders: 0,
-      cOrders: 0,
-      oOrders: 0,
-    });
-  }
-  allOrders.forEach((o) => {
-    const d = new Date(o.created_at);
-    const key = d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
-    const entry = dailyRevenueMap.get(key);
-    if (!entry) return;
-    const oItems = items.filter((i) => i.order_id === o.id);
-    let mTotal = 0,
-      cTotal = 0,
-      oTotal = 0;
-    oItems.forEach((it) => {
-      const amt = Number(it.price) * Number(it.quantity);
-      if (it.product_name.toLowerCase().startsWith("mutton")) mTotal += amt;
-      else if (it.product_name.toLowerCase().startsWith("chicken")) cTotal += amt;
-      else oTotal += amt;
-    });
-    if (mTotal > 0) {
-      entry.mutton += mTotal;
-      entry.mOrders += 1;
-    }
-    if (cTotal > 0) {
-      entry.chicken += cTotal;
-      entry.cOrders += 1;
-    }
-    if (oTotal > 0) {
-      entry.other += oTotal;
-      entry.oOrders += 1;
-    }
-  });
-  const dailyRevenueData = Array.from(dailyRevenueMap.entries()).map(([date, v]) => ({
-    date,
-    mutton: Math.round(v.mutton),
-    chicken: Math.round(v.chicken),
-    other: Math.round(v.other),
-  }));
-
-  // Top selling products split by Mutton / Chicken (Bar Chart)
-  const orderIdsForStats = new Set(allOrders.map((o) => o.id));
-  const itemsForStats = items.filter((it) => orderIdsForStats.has(it.order_id));
-  const muttonProductMap = new Map<string, { name: string; qty: number; revenue: number }>();
-  const chickenProductMap = new Map<string, { name: string; qty: number; revenue: number }>();
-  itemsForStats.forEach((it) => {
-    const isMutton = it.product_name.toLowerCase().startsWith("mutton");
-    const isChicken = it.product_name.toLowerCase().startsWith("chicken");
-    if (!isMutton && !isChicken) return;
-    const map = isMutton ? muttonProductMap : chickenProductMap;
-    const existing = map.get(it.product_name);
-    if (existing) {
-      existing.qty += it.quantity;
-      existing.revenue += it.price * it.quantity;
-    } else {
-      map.set(it.product_name, {
-        name: it.product_name,
-        qty: it.quantity,
-        revenue: it.price * it.quantity,
-      });
-    }
-  });
-  const topMuttonProducts = Array.from(muttonProductMap.values())
-    .sort((a, b) => b.revenue - a.revenue)
-    .slice(0, 8)
-    .map((p) => ({ ...p, revenue: Math.round(p.revenue) }));
-  const topChickenProducts = Array.from(chickenProductMap.values())
-    .sort((a, b) => b.revenue - a.revenue)
-    .slice(0, 8)
-    .map((p) => ({ ...p, revenue: Math.round(p.revenue) }));
-
-  // Mutton / Chicken revenue by community
-  const muttonByCommunity = new Map<string, number>();
-  const chickenByCommunity = new Map<string, number>();
-  allOrders.forEach((o) => {
-    const oItems = items.filter((i) => i.order_id === o.id);
-    oItems.forEach((it) => {
-      const amt = Number(it.price) * Number(it.quantity);
-      if (it.product_name.toLowerCase().startsWith("mutton")) {
-        muttonByCommunity.set(
-          o.community_name,
-          (muttonByCommunity.get(o.community_name) || 0) + amt,
-        );
-      } else if (it.product_name.toLowerCase().startsWith("chicken")) {
-        chickenByCommunity.set(
-          o.community_name,
-          (chickenByCommunity.get(o.community_name) || 0) + amt,
-        );
-      }
-    });
-  });
-  const allCommunityNames = Array.from(
-    new Set([...muttonByCommunity.keys(), ...chickenByCommunity.keys()]),
-  );
-  const muttonChickenByCommunity = allCommunityNames.map((name) => ({
-    name,
-    mutton: Math.round(muttonByCommunity.get(name) || 0),
-    chicken: Math.round(chickenByCommunity.get(name) || 0),
-  }));
-
-  // Orders by community (Pie Chart)
-  const communityPieData = communityStats.map((c) => ({
-    name: c.name,
-    value: c.revenue,
-  }));
-
-  // Mutton / Chicken sold (handle pieces separately)
-  const muttonKg = items
-    .filter((i) => i.product_name.toLowerCase().startsWith("mutton"))
-    .reduce((s, i) => s + unitToKg(i.unit, i.quantity), 0);
-  const muttonPcs = items
-    .filter((i) => i.product_name.toLowerCase().startsWith("mutton"))
-    .reduce((s, i) => s + unitCount(i.unit, i.quantity), 0);
-  const chickenKg = items
-    .filter((i) => i.product_name.toLowerCase().startsWith("chicken"))
-    .reduce((s, i) => s + unitToKg(i.unit, i.quantity), 0);
-  const chickenPcs = items
-    .filter((i) => i.product_name.toLowerCase().startsWith("chicken"))
-    .reduce((s, i) => s + unitCount(i.unit, i.quantity), 0);
-
-  return (
-    <div className="space-y-6">
-      {/* Overall Summary */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <div className="rounded-xl border bg-card p-4 sm:p-6">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
-            <BarChart3 className="h-5 w-5 shrink-0" /> Total Orders
-          </div>
-          <div className="mt-2 text-2xl font-bold sm:text-3xl">{totalOrders}</div>
-        </div>
-        <div className="rounded-xl border bg-card p-4 sm:p-6">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
-            <IndianRupee className="h-5 w-5 shrink-0" /> Total Revenue
-          </div>
-          <div className="mt-2 break-all text-2xl font-bold sm:text-3xl">INR {totalRevenue}</div>
-        </div>
-        <div className="rounded-xl border bg-card p-4 sm:p-6">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
-            <Users className="h-5 w-5 shrink-0" /> Customers
-          </div>
-          <div className="mt-2 text-2xl font-bold sm:text-3xl">{uniqueCustomers}</div>
-        </div>
-        <div className="rounded-xl border bg-card p-4 sm:p-6">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
-            <TrendingUp className="h-5 w-5 shrink-0" /> Avg Order
-          </div>
-          <div className="mt-2 break-all text-2xl font-bold sm:text-3xl">INR {avgOrderValue}</div>
-        </div>
-      </div>
-
-      {/* Mutton / Chicken sold */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4">
-        <div className="rounded-xl border bg-card p-4 sm:p-6">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">Mutton Sold</div>
-          <div className="mt-2 text-2xl font-bold text-primary sm:text-3xl">
-            {muttonKg > 0 && (
-              <>
-                {muttonKg % 1 === 0 ? muttonKg.toFixed(0) : muttonKg.toFixed(2)}{" "}
-                <span className="text-lg font-normal text-muted-foreground">kg</span>
-              </>
-            )}
-            {muttonKg > 0 && muttonPcs > 0 && <span className="mx-2 text-muted-foreground">/</span>}
-            {muttonPcs > 0 && (
-              <>
-                {muttonPcs} <span className="text-lg font-normal text-muted-foreground">pcs</span>
-              </>
-            )}
-            {muttonKg === 0 && muttonPcs === 0 && (
-              <span className="text-lg text-muted-foreground">0</span>
-            )}
-          </div>
-        </div>
-        <div className="rounded-xl border bg-card p-4 sm:p-6">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground sm:text-base">
-            Chicken Sold
-          </div>
-          <div className="mt-2 text-2xl font-bold text-primary sm:text-3xl">
-            {chickenKg > 0 && (
-              <>
-                {chickenKg % 1 === 0 ? chickenKg.toFixed(0) : chickenKg.toFixed(2)}{" "}
-                <span className="text-lg font-normal text-muted-foreground">kg</span>
-              </>
-            )}
-            {chickenKg > 0 && chickenPcs > 0 && (
-              <span className="mx-2 text-muted-foreground">/</span>
-            )}
-            {chickenPcs > 0 && (
-              <>
-                {chickenPcs} <span className="text-lg font-normal text-muted-foreground">pcs</span>
-              </>
-            )}
-            {chickenKg === 0 && chickenPcs === 0 && (
-              <span className="text-lg text-muted-foreground">0</span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Today */}
-      <div className="rounded-xl border bg-card p-4 sm:p-6">
-        <h3 className="mb-3 text-base font-semibold sm:text-lg">Today's Summary</h3>
-        <div className="flex flex-wrap gap-4 text-base sm:gap-8">
-          <span className="font-medium">{todayOrders.length} orders</span>
-          <span className="font-bold text-primary">INR {todayRevenue} revenue</span>
-        </div>
-      </div>
-
-      {/* Line Chart - Daily Revenue by Mutton / Chicken */}
-      {dailyRevenueData.length > 0 && (
-        <div className="rounded-xl border bg-card p-6">
-          <h3 className="mb-4 text-lg font-semibold">
-            Daily Revenue - Mutton vs Chicken (Last 14 Days)
-          </h3>
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={dailyRevenueData}>
-                <CartesianGrid strokeDasharray="3 3" className="opacity-30" />
-                <XAxis dataKey="date" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} />
-                <Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #e5e7eb" }} />
-                <Legend />
-                <Line
-                  type="monotone"
-                  dataKey="mutton"
-                  stroke="#e11d48"
-                  strokeWidth={2}
-                  dot={false}
-                  name="Mutton"
-                />
-                <Line
-                  type="monotone"
-                  dataKey="chicken"
-                  stroke="#f59e0b"
-                  strokeWidth={2}
-                  dot={false}
-                  name="Chicken"
-                />
-                <Line
-                  type="monotone"
-                  dataKey="other"
-                  stroke="#6b7280"
-                  strokeWidth={2}
-                  dot={false}
-                  name="Other"
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      )}
-
-      {/* Bar Charts - Top Products Mutton & Chicken Side by Side */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        {topMuttonProducts.length > 0 && (
-          <div className="rounded-xl border bg-card p-6">
-            <h3 className="mb-4 text-lg font-semibold text-red-600">Top Mutton Products</h3>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={topMuttonProducts} layout="vertical">
-                  <CartesianGrid strokeDasharray="3 3" className="opacity-30" />
-                  <XAxis type="number" tick={{ fontSize: 11 }} />
-                  <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={110} />
-                  <Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #e5e7eb" }} />
-                  <Bar
-                    dataKey="revenue"
-                    fill="#e11d48"
-                    radius={[0, 6, 6, 0]}
-                    name="Revenue (INR)"
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        )}
-        {topChickenProducts.length > 0 && (
-          <div className="rounded-xl border bg-card p-6">
-            <h3 className="mb-4 text-lg font-semibold text-amber-600">Top Chicken Products</h3>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={topChickenProducts} layout="vertical">
-                  <CartesianGrid strokeDasharray="3 3" className="opacity-30" />
-                  <XAxis type="number" tick={{ fontSize: 11 }} />
-                  <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={110} />
-                  <Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #e5e7eb" }} />
-                  <Bar
-                    dataKey="revenue"
-                    fill="#f59e0b"
-                    radius={[0, 6, 6, 0]}
-                    name="Revenue (INR)"
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Bar Chart - Mutton vs Chicken by Community */}
-      {muttonChickenByCommunity.length > 0 && (
-        <div className="rounded-xl border bg-card p-6">
-          <h3 className="mb-4 text-lg font-semibold">Mutton vs Chicken by Community</h3>
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={muttonChickenByCommunity}>
-                <CartesianGrid strokeDasharray="3 3" className="opacity-30" />
-                <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} />
-                <Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #e5e7eb" }} />
-                <Legend />
-                <Bar dataKey="mutton" fill="#e11d48" radius={[6, 6, 0, 0]} name="Mutton" />
-                <Bar dataKey="chicken" fill="#f59e0b" radius={[6, 6, 0, 0]} name="Chicken" />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      )}
-
-      {/* Pie Chart - Revenue by Community */}
-      {communityPieData.length > 0 && (
-        <div className="rounded-xl border bg-card p-6">
-          <h3 className="mb-4 text-lg font-semibold">Revenue by Community</h3>
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={communityPieData}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={60}
-                  outerRadius={110}
-                  paddingAngle={3}
-                  dataKey="value"
-                  label={({ name, percent }) => `${name} ${((percent ?? 0) * 100).toFixed(0)}%`}
-                >
-                  {communityPieData.map((_, index) => (
-                    <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #e5e7eb" }} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      )}
-
-      {/* Bar Chart - Revenue by Community */}
-      {communityStats.length > 0 && (
-        <div className="rounded-xl border bg-card p-6">
-          <h3 className="mb-4 text-lg font-semibold">Community Comparison</h3>
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={communityStats}>
-                <CartesianGrid strokeDasharray="3 3" className="opacity-30" />
-                <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} />
-                <Tooltip contentStyle={{ borderRadius: 12, border: "1px solid #e5e7eb" }} />
-                <Legend />
-                <Bar dataKey="revenue" fill="#e11d48" radius={[6, 6, 0, 0]} name="Revenue" />
-                <Bar dataKey="orders" fill="#2563eb" radius={[6, 6, 0, 0]} name="Orders" />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      )}
-
-      {/* Community Stats Table */}
-      <div className="rounded-xl border bg-card p-4 sm:p-6">
-        <h3 className="mb-4 text-base font-semibold sm:text-lg">By Community</h3>
-        {communityStats.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No orders yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted text-left">
-                <tr>
-                  <th className="p-2">Community</th>
-                  <th className="p-2 text-right">Orders</th>
-                  <th className="p-2 text-right">Customers</th>
-                  <th className="p-2 text-right">Revenue</th>
-                  <th className="p-2 text-right">Avg Order</th>
-                </tr>
-              </thead>
-              <tbody>
-                {communityStats.map((c) => (
-                  <tr key={c.name} className="border-t">
-                    <td className="p-2 font-medium">{c.name}</td>
-                    <td className="p-2 text-right">{c.orders}</td>
-                    <td className="p-2 text-right">{c.customers}</td>
-                    <td className="p-2 text-right font-medium">INR {c.revenue}</td>
-                    <td className="p-2 text-right">INR {Math.round(c.revenue / c.orders)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Block Stats */}
-      <div className="rounded-xl border bg-card p-4 sm:p-6">
-        <h3 className="mb-4 text-base font-semibold sm:text-lg">By Block</h3>
-        {blockStats.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No orders yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted text-left">
-                <tr>
-                  <th className="p-2">Community / Block</th>
-                  <th className="p-2 text-right">Orders</th>
-                  <th className="p-2 text-right">Customers</th>
-                  <th className="p-2 text-right">Revenue</th>
-                  <th className="p-2 text-right">Avg Order</th>
-                </tr>
-              </thead>
-              <tbody>
-                {blockStats.map((b) => (
-                  <tr key={b.name} className="border-t">
-                    <td className="p-2 font-medium">{b.name}</td>
-                    <td className="p-2 text-right">{b.orders}</td>
-                    <td className="p-2 text-right">{b.customers}</td>
-                    <td className="p-2 text-right font-medium">INR {b.revenue}</td>
-                    <td className="p-2 text-right">INR {Math.round(b.revenue / b.orders)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Product Stats */}
-      <div className="rounded-xl border bg-card p-4 sm:p-6">
-        <h3 className="mb-4 text-base font-semibold sm:text-lg">Products</h3>
-        <div className="flex gap-4 text-base">
-          <span>{products.length} total</span>
-          <span>{products.filter((p) => p.active).length} active</span>
-          <span>{products.filter((p) => !p.active).length} inactive</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ---------------- Item Sales ---------------- */
 type CategoryFilter = "all" | "mutton" | "chicken" | "yabe";
 
 type ItemStat = {
@@ -846,292 +177,9 @@ type ItemStat = {
   currentStock: number | null;
 };
 
-function categorizeProduct(name: string): "mutton" | "chicken" | "yabe" {
-  const n = name.toLowerCase();
-  if (n.startsWith("mutton")) return "mutton";
-  if (n.startsWith("chicken")) return "chicken";
-  return "yabe";
-}
-
-function todayDateString(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function formatDDMMYYYY(yyyymmdd: string): string {
-  if (!yyyymmdd) return "DD/MM/YYYY";
-  const parts = yyyymmdd.split("-");
-  if (parts.length !== 3) return "DD/MM/YYYY";
-  const [y, m, d] = parts;
-  return `${d}/${m}/${y}`;
-}
-
-/** True when an ISO date (YYYY-MM-DD) and a timestamp fall on the same local day. */
-function isSameDay(isoDate: string, timestamp: string): boolean {
-  if (!isoDate) return true;
-  const d = new Date(timestamp);
-  const [y, m, dd] = isoDate.split("-").map(Number);
-  if (Number.isNaN(y) || Number.isNaN(m) || Number.isNaN(dd)) return true;
-  return d.toDateString() === new Date(y, m - 1, dd).toDateString();
-}
-
-/** Local YYYY-MM-DD. toISOString() is UTC and would shift evening orders back a day. */
-function toISODate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-/** Inverse of toISODate; null when the string is empty or malformed. */
-function parseISODate(iso: string): Date | null {
-  if (!iso) return null;
-  const [y, m, d] = iso.split("-").map(Number);
-  if (!y || !m || !d) return null;
-  const date = new Date(y, m - 1, d);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-/** Tally orders per local day, keyed by YYYY-MM-DD. */
-function countOrdersByDay(orders: Order[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const o of orders) {
-    const key = toISODate(new Date(o.created_at));
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return counts;
-}
-
-const EMPTY_COUNTS = new Map<string, number>();
-
-/**
- * An order settled through Razorpay.
- *
- * Everything else is cash on delivery: the legacy app often left
- * payment_method NULL, and the new checkout writes `cod`, so grouping on
- * payment_status === "paid" is the one rule that covers both eras. The two
- * groups are exact complements — no order can land in both or neither.
- */
-function isPaidOnline(o: Order): boolean {
-  return o.payment_status === "paid";
-}
-
-/** Rounded rupee total for a set of orders. */
-function sumOf(orders: Order[]): number {
-  return Math.round(orders.reduce((s, o) => s + Number(o.total), 0));
-}
-
-/** Neutralise spreadsheet formula injection in CSV cells. */
-function csvSafe(v: string): string {
-  return /^[=+\-@\t\r]/.test(v) ? "'" + v : v;
-}
-
-/** Items subtotal + platform-fee remainder so receipt lines add up to the total. */
-function feeBreakdown(o: Order, oItems: OrderItem[]): { subtotal: number; fee: number } {
-  // No item lines (legacy blank order): never present the whole total
-  // as "platform fee".
-  if (oItems.length === 0) return { subtotal: 0, fee: 0 };
-  const subtotal = Math.round(
-    oItems.reduce((sum, it) => sum + Number(it.price) * Number(it.quantity), 0),
-  );
-  const fee = Math.max(0, Math.round(Number(o.total)) - subtotal);
-  return { subtotal, fee };
-}
-
-/** Split orders into the two payment groups, in a stable order. */
-function splitByPayment(orders: Order[]): { online: Order[]; cash: Order[] } {
-  return {
-    online: orders.filter(isPaidOnline),
-    cash: orders.filter((o) => !isPaidOnline(o)),
-  };
-}
-
-/** Marks one row as money already taken or money still to collect. */
-function PaymentBadge({ order }: { order: Order }) {
-  const online = isPaidOnline(order);
-  return (
-    <span
-      className={`ml-2 inline-block rounded px-1.5 py-0.5 align-middle text-[10px] font-bold ${
-        online
-          ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300"
-          : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
-      }`}
-    >
-      {online ? "PAID" : "CASH"}
-    </span>
-  );
-}
-
-function DateCalendarPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const openPicker = (e: React.MouseEvent<HTMLInputElement>) => {
-    // Try the programmatic opener first (best coverage in Chrome/Edge/Firefox).
-    const el = inputRef.current;
-    if (el && typeof el.showPicker === "function") {
-      try {
-        el.showPicker();
-        return;
-      } catch {
-        // Ignore; fall back to the input's native click-to-open below.
-      }
-    }
-    // Last resort: ensure the input is focused; a visible date input opens its
-    // native picker on click in every browser (incl. Safari).
-    e.currentTarget.focus();
-  };
-
-  return (
-    <div className="relative flex cursor-pointer select-none items-center gap-3 rounded-2xl border-2 border-primary/50 bg-card px-5 py-3 shadow-sm transition hover:border-primary">
-      <span className="pointer-events-none flex items-center gap-3 text-lg font-bold text-foreground">
-        <Calendar className="h-6 w-6 text-primary" />
-        {value ? formatDDMMYYYY(value) : "DD/MM/YYYY"}
-      </span>
-      {/* Visible native date input layered on top. Its text is transparent so our
-          DD/MM/YYYY label shows through, but it stays clickable so the native
-          picker opens reliably in every browser (incl. Safari). */}
-      <input
-        ref={inputRef}
-        type="date"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onClick={openPicker}
-        aria-label="Select date"
-        className="absolute inset-0 z-10 h-full w-full cursor-pointer appearance-none bg-transparent text-transparent caret-transparent outline-none [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-0"
-      />
-    </div>
-  );
-}
-
-/**
- * Month grid calendar with the day's order count printed on it.
- *
- * The native date field above is fine for one-off input, but the order views
- * are really about *which day was busy*, so the tally belongs on the day
- * itself: a day with orders is shaded and numbered, an empty day is not.
- *
- * Sunday-first, like a wall calendar. `counts` is keyed by local YYYY-MM-DD
- * (see toISODate) and is optional so the calendar still works without data.
- */
-function MonthCalendar({
-  value,
-  onChange,
-  counts = EMPTY_COUNTS,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  counts?: ReadonlyMap<string, number>;
-}) {
-  const initial = parseISODate(value) ?? new Date();
-  const [view, setView] = useState(() => new Date(initial.getFullYear(), initial.getMonth(), 1));
-
-  const todayISO = toISODate(new Date());
-  const firstWeekday = new Date(view.getFullYear(), view.getMonth(), 1).getDay();
-  const daysInMonth = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
-  const monthLabel = view.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
-  const selectedCount = value ? counts.get(value) ?? 0 : 0;
-
-  const shift = (delta: number) =>
-    setView((v) => new Date(v.getFullYear(), v.getMonth() + delta, 1));
-
-  return (
-    <div className="rounded-2xl border-2 border-primary/50 bg-card p-3 shadow-sm sm:p-4">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => shift(-1)}
-          aria-label="Previous month"
-          className="rounded-lg p-2 text-muted-foreground transition hover:bg-muted hover:text-foreground"
-        >
-          <ChevronLeft className="h-5 w-5" />
-        </button>
-        <div className="flex items-center gap-2 text-base font-bold sm:text-lg">
-          <Calendar className="h-5 w-5 text-primary" aria-hidden="true" />
-          {monthLabel}
-        </div>
-        <button
-          type="button"
-          onClick={() => shift(1)}
-          aria-label="Next month"
-          className="rounded-lg p-2 text-muted-foreground transition hover:bg-muted hover:text-foreground"
-        >
-          <ChevronRight className="h-5 w-5" />
-        </button>
-      </div>
-
-      <div
-        aria-hidden="true"
-        className="mb-1 grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-muted-foreground sm:text-xs"
-      >
-        {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
-          <div key={`${d}-${i}`}>{d}</div>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-7 gap-1">
-        {Array.from({ length: firstWeekday }, (_, i) => (
-          <div key={`blank-${i}`} />
-        ))}
-        {Array.from({ length: daysInMonth }, (_, i) => {
-          const day = i + 1;
-          const iso = `${view.getFullYear()}-${String(view.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-          const count = counts.get(iso) ?? 0;
-          const isSelected = iso === value;
-          const isToday = iso === todayISO;
-          return (
-            <button
-              key={iso}
-              type="button"
-              onClick={() => onChange(iso)}
-              aria-pressed={isSelected}
-              aria-label={`${day} ${monthLabel}${count ? `, ${count} orders` : ", no orders"}`}
-              className={[
-                "flex aspect-square flex-col items-center justify-center rounded-lg border text-sm transition",
-                isSelected
-                  ? "border-primary bg-primary font-bold text-primary-foreground"
-                  : isToday
-                    ? "border-primary/60 bg-primary/10 font-semibold text-foreground"
-                    : count > 0
-                      ? "border-transparent bg-muted/60 text-foreground hover:border-primary/40"
-                      : "border-transparent text-muted-foreground hover:bg-muted",
-              ].join(" ")}
-            >
-              <span className="leading-none">{day}</span>
-              {/* Always render the second line so every cell lines up, even when
-                  there is no count to show. */}
-              <span
-                className={[
-                  "mt-0.5 text-[10px] leading-none",
-                  isSelected
-                    ? "text-primary-foreground/90"
-                    : count > 0
-                      ? "text-primary"
-                      : "text-transparent",
-                ].join(" ")}
-              >
-                {count > 0 ? count : "0"}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      <p className="mt-2 text-center text-[11px] text-muted-foreground" aria-live="polite">
-        {value
-          ? `${formatDDMMYYYY(value)} — ${selectedCount} order${selectedCount === 1 ? "" : "s"}`
-          : "Pick a day"}
-      </p>
-    </div>
-  );
-}
-
-/* ---------------- Customers (logged in, never ordered) ---------------- */
 function CustomersTab() {
   const [search, setSearch] = useState("");
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch: refetchCustomers } = useQuery({
     queryKey: ["admin", "customers"],
     queryFn: () => adminCustomers(),
     staleTime: 60_000,
@@ -1189,6 +237,12 @@ function CustomersTab() {
 
   return (
     <div className="space-y-4">
+      {error && (
+        <AdminQueryError
+          message={error.message || "Please try again."}
+          onRetry={() => void refetchCustomers()}
+        />
+      )}
       {/* One specific day: pick a date to see that day's visits and orders */}
       <div className="rounded-xl border bg-card p-4 sm:p-6">
         <div className="flex flex-wrap items-center gap-2">
@@ -1364,54 +418,33 @@ function ItemSalesTab() {
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [sortBy, setSortBy] = useState<"revenue" | "quantity">("revenue");
 
-  const { data: orders = [], isLoading: loadingOrders } = useQuery<Order[]>({
-    // Separate key from StatsTab/OrdersTab: this maps rows down to
-    // {id, created_at}, and React Query would otherwise hand this tab whatever
-    // shape the first tab to mount happened to cache under the same key.
-    queryKey: ["admin", "orders", "ids"],
-    queryFn: async () => {
-      try {
-        const rows = await adminListOrders();
-        return rows
-          .filter(
-            (o) =>
-              (o.payment_status === "paid" || o.payment_status === "unpaid") &&
-              o.fulfillment_status !== "cancelled",
-          )
-          .map((o) => ({ id: o.id, created_at: o.created_at })) as unknown as Order[];
-      } catch {
-        return [];
-      }
-    },
-    staleTime: 60_000,
-  });
+  const {
+    data: orders = [],
+    isLoading: loadingOrders,
+    error: ordersError,
+    refetch: refetchOrders,
+  } = useAdminOrders();
+  const {
+    data: items = [],
+    isLoading: loadingItems,
+    error: itemsError,
+    refetch: refetchItems,
+  } = useAdminOrderItems(orders);
+  const {
+    data: products = [],
+    isLoading: loadingProducts,
+    error: productsError,
+    refetch: refetchProducts,
+  } = useAdminProducts();
 
-  const { data: items = [], isLoading: loadingItems } = useQuery<OrderItem[]>({
-    queryKey: ["admin", "order_items", orders.length, orders[0]?.id ?? ""],
-    queryFn: async () => {
-      const orderIds = orders.map((o) => o.id);
-      if (orderIds.length === 0) return [];
-      try {
-        return (await adminListOrderItems({ orderIds })) as OrderItem[];
-      } catch {
-        return [];
-      }
-    },
-    staleTime: 60_000,
-  });
-
-  const { data: products = [], isLoading: loadingProducts } = useQuery<Product[]>({
-    queryKey: ["admin", "products"],
-    queryFn: async () => {
-      try {
-        const rows = await adminListProducts();
-        return [...rows].sort((a, b) => a.name.localeCompare(b.name)) as Product[];
-      } catch {
-        return [];
-      }
-    },
-    staleTime: 300_000,
-  });
+  if (ordersError || itemsError || productsError) {
+    return (
+      <AdminQueryError
+        message={(ordersError || itemsError || productsError)?.message || "Please try again."}
+        onRetry={() => { void refetchOrders(); void refetchItems(); void refetchProducts(); }}
+      />
+    );
+  }
 
   if (loadingOrders || loadingItems || loadingProducts)
     return (
@@ -1881,26 +914,6 @@ function ItemSalesTab() {
 }
 
 /* ---------------- Orders ---------------- */
-type PrintMode = "a4" | "thermal";
-type PrintScope =
-  | {
-      kind: "community";
-      communityName: string;
-      date: string;
-      // Set when the press came from inside one payment pile: the sheet
-      // then prints ONLY that pile, not both sections.
-      payment?: "online" | "cash";
-    }
-  | {
-      kind: "block";
-      communityName: string;
-      blockName: string;
-      date: string;
-      payment?: "online" | "cash";
-    }
-  | { kind: "order"; orderNumber: string }
-  | null;
-
 function OrdersTab() {
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string>("");
@@ -1914,93 +927,47 @@ function OrdersTab() {
   // "all" keeps the day's whole list; the other two isolate one payment kind.
   const [paymentFilter, setPaymentFilter] = useState<"all" | "online" | "cash">("all");
   const [newOrderAlert, setNewOrderAlert] = useState<Order | null>(null);
-  const { data: settings = {} } = useQuery<Record<string, string>>({
-    queryKey: ["settings"],
-    queryFn: async () => {
-      try {
-        return await getSettings();
-      } catch (err) {
-        console.error("Failed to load settings:", err);
-        return {};
-      }
-    },
-    staleTime: 30_000,
-  });
-
+  const { data: settings = {} } = useSettings();
   const ordersOpen = settings.orders_open !== "false";
   const isMaintenance = settings.maintenance_mode === "true";
 
   const toggleOrdersOpen = async () => {
     const newValue = ordersOpen ? "false" : "true";
     await adminUpdateSettings({ data: { key: "orders_open", value: newValue } });
-    queryClient.invalidateQueries({ queryKey: ["admin", "orders-settings"] });
-    queryClient.invalidateQueries({ queryKey: ["settings"] });
     queryClient.invalidateQueries({ queryKey: ["settings"] });
   };
 
   const toggleMaintenance = async () => {
     const newValue = isMaintenance ? "false" : "true";
     await adminUpdateSettings({ data: { key: "maintenance_mode", value: newValue } });
-    queryClient.invalidateQueries({ queryKey: ["admin", "orders-settings"] });
-    queryClient.invalidateQueries({ queryKey: ["settings"] });
     queryClient.invalidateQueries({ queryKey: ["settings"] });
   };
 
-  const { data: communities = [], isLoading: loadingCommunities } = useQuery<Community[]>({
+  const {
+    data: communities = [],
+    isLoading: loadingCommunities,
+    error: communitiesError,
+    refetch: refetchCommunities,
+  } = useQuery<Community[]>({
     queryKey: ["admin", "communities"],
-    queryFn: async () => {
-      try {
-        return (await getCommunities()) as Community[];
-      } catch (err) {
-        console.error("Failed to load communities:", err);
-        return [];
-      }
-    },
+    queryFn: async () => (await getCommunities()) as Community[],
     staleTime: 60_000,
   });
 
-  const { data: allOrders = [], isLoading: loadingOrders } = useQuery<Order[]>({
-    queryKey: ["admin", "orders"],
-    queryFn: async () => {
-      try {
-        const rows = await adminListOrders();
-        return rows.filter(
-          (o) =>
-            (o.payment_status === "paid" || o.payment_status === "unpaid") &&
-            o.fulfillment_status !== "cancelled",
-        ) as Order[];
-      } catch (err) {
-        console.error("Failed to load orders:", err);
-        return [];
-      }
-    },
-    staleTime: 30_000,
-    // Replaces the old realtime subscription: new orders show up (and buzz)
-    // within 10 seconds instead of instantly.
-    refetchInterval: 10_000,
-  });
-
-  const orderItemsKey = [
-    "admin",
-    "order_items",
-    allOrders.length,
-    allOrders[0]?.id ?? "",
-  ] as const;
-  const fetchOrderItems = async (): Promise<OrderItem[]> => {
-    const orderIds = allOrders.map((o) => o.id);
-    if (orderIds.length === 0) return [];
-    try {
-      return (await adminListOrderItems({ orderIds })) as OrderItem[];
-    } catch (err) {
-      console.error("Failed to load order items:", err);
-      return [];
-    }
-  };
-  const { data: items = [], isLoading: loadingItems } = useQuery<OrderItem[]>({
-    queryKey: orderItemsKey,
-    queryFn: fetchOrderItems,
-    staleTime: 30_000,
-  });
+  const {
+    data: allOrders = [],
+    isLoading: loadingOrders,
+    error: ordersError,
+    refetch: refetchOrders,
+  } = useAdminOrders({ staleTime: 30_000, refetchInterval: 10_000 });
+  const {
+    data: items = [],
+    isLoading: loadingItems,
+    error: itemsError,
+    refetch: refetchItems,
+  } = useAdminOrderItems(allOrders, { staleTime: 30_000 });
+  const orderItemsKey = adminOrderItemsQuery(allOrders).queryKey;
+  const fetchOrderItems = adminOrderItemsQuery(allOrders).queryFn;
 
   // Buzzer sound for new orders - try Web Audio API, fallback to HTMLAudioElement
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -2401,17 +1368,7 @@ function OrdersTab() {
   }, [allOrders, communities, selected]);
 
   // Shop UPI ID for per-bill COD QR codes (Settings tab writes it).
-  const { data: adminSettings = {} } = useQuery<Record<string, string>>({
-    queryKey: ["settings"],
-    queryFn: async () => {
-      try {
-        return await getSettings();
-      } catch {
-        return {};
-      }
-    },
-    staleTime: 60_000,
-  });
+  const { data: adminSettings = {} } = useSettings();
   const upiId = (adminSettings.upi_id || "").trim();
   upiIdForPrintRef.current = upiId;
 
@@ -2426,6 +1383,15 @@ function OrdersTab() {
         ))}
       </div>
     );
+
+  if (ordersError || itemsError || communitiesError) {
+    return (
+      <AdminQueryError
+        message={(ordersError || itemsError || communitiesError)?.message || "Please try again."}
+        onRetry={() => { void refetchOrders(); void refetchItems(); void refetchCommunities(); }}
+      />
+    );
+  }
 
   const selectedCommunity = communities.find((c) => c.id === selected);
   const dateFilteredOrders = allOrders.filter((o) => isSameDay(selectedDate, o.created_at));
@@ -3094,485 +2060,6 @@ function OrdersTab() {
 }
 
 /** Per-bill UPI QR (exact amount encoded) for COD receipts. */
-function CodQr({
-  upiId,
-  amount,
-  imgClassName,
-}: {
-  upiId: string;
-  amount: number;
-  imgClassName: string;
-}) {
-  const [src, setSrc] = useState("");
-  useEffect(() => {
-    if (!upiId) return;
-    let live = true;
-    const text = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(
-      "Manapalle Products",
-    )}&am=${amount.toFixed(2)}&cu=INR`;
-    import("qrcode")
-      .then((mod) => mod.default.toDataURL(text, { width: 256, margin: 1 }))
-      .then((url) => {
-        if (live) setSrc(url);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [upiId, amount]);
-  if (!src) return null;
-  return <img src={src} alt="Scan to pay" className={imgClassName} />;
-}
-
-function PrintSheet({
-  title,
-  orders,
-  items,
-  upiId,
-}: {
-  title: string;
-  orders: Order[];
-  items: OrderItem[];
-  upiId: string;
-}) {
-  // One sheet, two clearly separated sections: money already collected online
-  // is not money to collect at the door, so whoever delivers should never have
-  // to work out which is which. Empty sections are dropped rather than printed
-  // as a header over nothing.
-  const { online, cash } = splitByPayment(orders);
-  const sections = [
-    { heading: "ONLINE PAID", note: "already settled", rows: online },
-    { heading: "CASH ON DELIVERY", note: "collect on delivery", rows: cash },
-  ].filter((s) => s.rows.length > 0);
-  const grandTotal = sumOf(orders);
-
-  return (
-    <div
-      className="print-page a4-only bg-white p-6 text-black"
-      style={{ border: "none", borderRadius: 0 }}
-    >
-      <div className="mb-4 flex items-center gap-4 border-b-2 border-black pb-3">
-        <img src="/MM.jpeg" alt="Logo" className="h-14 w-14 object-contain" />
-        <div>
-          <h1 className="text-2xl font-bold leading-tight">
-            Manapalle
-            <span className="block text-sm font-medium">Mutton & Chicken</span>
-          </h1>
-          <p className="mt-1 text-xs text-gray-500">
-            Fresh from the Village, Straight to Your Home &mdash; 9030901233
-          </p>
-          <p className="mt-1 text-sm font-bold">{title}</p>
-          <p className="text-[10px] text-gray-600">Printed: {new Date().toLocaleString()}</p>
-        </div>
-      </div>
-
-      {sections.length === 0 && <p>No orders.</p>}
-
-      {sections.map((section) => (
-        <div key={section.heading} className="mb-6">
-          <div className="mb-2 flex items-baseline justify-between gap-2 border-2 border-black bg-black px-2 py-1 text-sm font-bold text-white">
-            <span>
-              {section.heading}
-              <span className="ml-2 font-normal">({section.note})</span>
-            </span>
-            <span className="whitespace-nowrap">
-              {section.rows.length} order{section.rows.length !== 1 ? "s" : ""} &mdash; INR{" "}
-              {sumOf(section.rows)}
-            </span>
-          </div>
-
-          {Array.from(new Set(section.rows.map((o) => o.block_name)))
-            .sort()
-            .map((blockName) => {
-              const blockOrders = section.rows.filter((o) => o.block_name === blockName);
-              const blockTotal = sumOf(blockOrders);
-              return (
-                <div key={blockName} className="mb-5 avoid-break">
-                  <h2 className="mb-1.5 border-b-2 border-black px-2 py-0.5 text-sm font-bold bg-gray-100">
-                    Block {blockName} &mdash; {blockOrders.length} order
-                    {blockOrders.length !== 1 ? "s" : ""}
-                  </h2>
-                  {blockOrders.map((o) => {
-                    const oItems = items.filter((i) => i.order_id === o.id);
-                    const showAlt = o.alt_phone && o.alt_phone !== o.phone;
-                    return (
-                      <div
-                        key={o.id}
-                        className="mb-3 avoid-break border border-gray-400 p-2 text-xs"
-                        style={{ borderRadius: 0 }}
-                      >
-                        <div className="flex items-baseline justify-between gap-2 border-b border-gray-300 pb-1 font-semibold">
-                          <span className="truncate">
-                            {o.order_number} &mdash; {o.customer_name}, {o.flat_no || "-"}
-                          </span>
-                          <span className="whitespace-nowrap text-[10px] text-gray-600">
-                            {o.phone}
-                            {showAlt ? ` / ${o.alt_phone}` : ""}
-                          </span>
-                        </div>
-                        {o.packing_note && (
-                          <div className="mt-1 px-1.5 py-0.5 text-[10px] font-semibold border border-gray-400 inline-block">
-                            Note: {o.packing_note}
-                          </div>
-                        )}
-                        <table className="mt-1.5 w-full border-collapse">
-                          <thead>
-                            <tr className="border-b border-gray-400 text-[10px] text-gray-600">
-                              <th className="py-0.5 text-left w-[60%]">Item</th>
-                              <th className="py-0.5 text-center w-[20%]">Qty</th>
-                              <th className="py-0.5 text-right w-[20%]">Amount</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {oItems.map((it) => {
-                              const lineAmt = Math.round(Number(it.price) * Number(it.quantity));
-                              const qtyDisplay = it.unit + " x" + it.quantity;
-                              return (
-                                <tr key={it.id} className="border-b border-gray-200">
-                                  <td className="py-0.5">{it.product_name}</td>
-                                  <td className="py-0.5 text-center">{qtyDisplay}</td>
-                                  <td className="py-0.5 text-right">INR {lineAmt}</td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                        {(() => {
-                          const fb = feeBreakdown(o, oItems);
-                          return fb.fee > 0 ? (
-                            <>
-                              <div className="mt-0.5 flex justify-between text-[11px] text-gray-600">
-                                <span>Subtotal</span>
-                                <span>INR {fb.subtotal}</span>
-                              </div>
-                              <div className="flex justify-between text-[11px] text-gray-600">
-                                <span>Platform fee (2%)</span>
-                                <span>INR {fb.fee}</span>
-                              </div>
-                            </>
-                          ) : null;
-                        })()}
-                        <div className="mt-0.5 flex justify-between border-t-2 border-black pt-0.5 font-bold text-xs">
-                          <span>
-                            Total
-                            {section.heading === "CASH ON DELIVERY" ? " (COD — collect)" : ""}
-                          </span>
-                          <span>INR {Math.round(Number(o.total))}</span>
-                        </div>
-                        {section.heading === "CASH ON DELIVERY" && upiId && (
-                          <div className="mt-2 flex justify-end">
-                            <div className="text-center">
-                              <CodQr
-                                upiId={upiId}
-                                amount={Number(o.total)}
-                                imgClassName="h-24 w-24"
-                              />
-                              <p className="mt-1 text-[10px] text-gray-600">
-                                Scan to pay · INR {Math.round(Number(o.total))}
-                              </p>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                  <div className="flex justify-between border-t-2 border-black px-2 py-0.5 text-xs font-bold">
-                    <span>Block {blockName} Subtotal</span>
-                    <span>INR {blockTotal}</span>
-                  </div>
-                </div>
-              );
-            })}
-
-          <div className="flex justify-between border-t-2 border-black px-2 py-0.5 text-xs font-bold">
-            <span>{section.heading} SUBTOTAL</span>
-            <span>INR {sumOf(section.rows)}</span>
-          </div>
-        </div>
-      ))}
-      <div className="flex justify-between border-t-4 border-double border-black px-2 py-1 text-sm font-bold">
-        <span>
-          GRAND TOTAL &mdash; {orders.length} order{orders.length !== 1 ? "s" : ""}
-        </span>
-        <span>INR {grandTotal}</span>
-      </div>
-    </div>
-  );
-}
-
-function ThermalSheet({
-  title,
-  orders,
-  items,
-  groupByBlock,
-  upiId,
-}: {
-  title: string;
-  orders: Order[];
-  items: OrderItem[];
-  groupByBlock: boolean;
-  upiId: string;
-}) {
-  const { online, cash } = splitByPayment(orders);
-  const sections = [
-    { heading: "ONLINE PAID", rows: online },
-    { heading: "CASH ON DELIVERY", rows: cash },
-  ].filter((s) => s.rows.length > 0);
-
-  // Flatten sections into one list of block groups so every receipt keeps the
-  // exact shape it had before; each group remembers which pile it belongs to,
-  // and the first group of each pile carries a separator slip when both are
-  // printed, so two stacks of paper can never be mixed up.
-  const groups = sections.flatMap((section, si) => {
-    const blockNames = groupByBlock
-      ? Array.from(new Set(section.rows.map((o) => o.block_name))).sort()
-      : [null];
-    return blockNames.map((blockName, bi) => ({
-      key: `${si}-${blockName ?? "all"}`,
-      blockName,
-      blocks: blockNames,
-      section: section.heading,
-      banner: sections.length > 1 && bi === 0 ? section : null,
-      rows: blockName ? section.rows.filter((o) => o.block_name === blockName) : section.rows,
-    }));
-  });
-
-  return (
-    <div className="thermal-only">
-      {groups.map((group) => {
-        const { rows: bOrders, blockName } = group;
-        const bTotal = sumOf(bOrders);
-        return (
-          <div key={group.key}>
-            {group.banner && (
-              <div className="thermal-page">
-                <div className="thermal-receipt">
-                  <div style={{ textAlign: "center" }}>
-                    <img src="/MM.jpeg" alt="Logo" style={{ height: 48, margin: "0 auto" }} />
-                  </div>
-                  <div
-                    style={{
-                      textAlign: "center",
-                      fontWeight: 800,
-                      fontSize: 15,
-                      letterSpacing: 1,
-                      marginTop: "2mm",
-                    }}
-                  >
-                    {group.banner.heading}
-                  </div>
-                  <div style={{ textAlign: "center", fontSize: 11, marginTop: "1mm" }}>
-                    {group.banner.rows.length} orders &mdash; INR {sumOf(group.banner.rows)}
-                  </div>
-                  <div style={{ textAlign: "center", fontSize: 10, marginTop: "1mm" }}>
-                    {title}
-                  </div>
-                </div>
-              </div>
-            )}
-            {/* Each order gets its own full receipt */}
-            {bOrders.map((o, idx) => {
-              const oItems = items.filter((i) => i.order_id === o.id);
-              const showAlt = o.alt_phone && o.alt_phone !== o.phone;
-              return (
-                <div
-                  key={o.id}
-                  className={"thermal-order" + (idx < bOrders.length - 1 ? " thermal-page" : "")}
-                >
-                  <div className="thermal-receipt">
-                    <div style={{ textAlign: "center" }}>
-                      <img src="/MM.jpeg" alt="Logo" style={{ height: 48, margin: "0 auto" }} />
-                    </div>
-                    <h1 style={{ textAlign: "center", fontSize: 16, letterSpacing: 1 }}>
-                      MANAPALLE PRODUCTS
-                    </h1>
-                    <div style={{ textAlign: "center", fontSize: 10, marginBottom: "2mm" }}>
-                      {new Date(o.created_at).toLocaleString()}
-                    </div>
-                    <div style={{ textAlign: "center", fontSize: 10, marginBottom: "2mm" }}>
-                      Call: 9030 90 1233
-                    </div>
-                    <div className="divider-solid" />
-                    <div
-                      className="row"
-                      style={{ borderBottom: "1px solid #000", paddingBottom: "1mm" }}
-                    >
-                      <b style={{ fontSize: 13 }}>{o.customer_name}</b>
-                      <b style={{ fontSize: 12 }}>{o.order_number}</b>
-                    </div>
-                    <div style={{ fontSize: 11 }}>
-                      Flat: {o.flat_no || "-"} | {o.phone}
-                    </div>
-                    {showAlt && <div style={{ fontSize: 11 }}>Alt: {o.alt_phone}</div>}
-                    <div style={{ fontSize: 11, marginBottom: "1mm" }}>
-                      {o.community_name} / Block {o.block_name}
-                    </div>
-                    {!isPaidOnline(o) && (
-                      <div
-                        style={{
-                          border: "2px solid #000",
-                          padding: "1.5mm 2mm",
-                          marginBottom: "1mm",
-                          textAlign: "center",
-                        }}
-                      >
-                        <div style={{ fontSize: 14, fontWeight: 800, letterSpacing: 1 }}>
-                          CASH ON DELIVERY
-                        </div>
-                        <div style={{ fontSize: 13, fontWeight: 800 }}>
-                          COLLECT: INR {Math.round(Number(o.total))}
-                        </div>
-                        {upiId && (
-                          <div style={{ marginTop: "2mm" }}>
-                            <CodQr
-                              upiId={upiId}
-                              amount={Number(o.total)}
-                              imgClassName="mx-auto block h-[30mm] w-[30mm]"
-                            />
-                            <div style={{ fontSize: 10, marginTop: "1mm" }}>
-                              Scan to pay
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {o.packing_note && (
-                      <div
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 800,
-                          marginTop: "1mm",
-                          marginBottom: "1mm",
-                        }}
-                      >
-                        Note: {o.packing_note}
-                      </div>
-                    )}
-                    <table style={{ marginTop: "1mm" }}>
-                      <thead>
-                        <tr style={{ borderBottom: "1px dashed #000" }}>
-                          <th style={{ fontSize: 11, textAlign: "left", paddingBottom: "0.5mm" }}>
-                            Item
-                          </th>
-                          <th style={{ fontSize: 11, textAlign: "center", paddingBottom: "0.5mm" }}>
-                            Qty
-                          </th>
-                          <th style={{ fontSize: 11, textAlign: "right", paddingBottom: "0.5mm" }}>
-                            Amt
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {oItems.map((it) => {
-                          const lineAmt = Math.round(Number(it.price) * Number(it.quantity));
-                          const qtyDisplay = it.unit + " x" + it.quantity;
-                          return (
-                            <tr key={it.id}>
-                              <td style={{ fontSize: 11, paddingTop: "0.5mm" }}>
-                                {it.product_name}
-                              </td>
-                              <td
-                                style={{ textAlign: "center", fontSize: 11, paddingTop: "0.5mm" }}
-                              >
-                                {qtyDisplay}
-                              </td>
-                              <td style={{ textAlign: "right", fontSize: 11, paddingTop: "0.5mm" }}>
-                                INR {lineAmt}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                    {(() => {
-                      const fb = feeBreakdown(o, oItems);
-                      return fb.fee > 0 ? (
-                        <>
-                          <div className="row" style={{ fontSize: 11, marginTop: "1mm" }}>
-                            <span>Subtotal</span>
-                            <span>INR {fb.subtotal}</span>
-                          </div>
-                          <div className="row" style={{ fontSize: 11 }}>
-                            <span>Platform fee (2%)</span>
-                            <span>INR {fb.fee}</span>
-                          </div>
-                        </>
-                      ) : null;
-                    })()}
-                    <div
-                      className="row"
-                      style={{
-                        borderTop: "2px solid #000",
-                        marginTop: "1mm",
-                        paddingTop: "1mm",
-                        fontWeight: 800,
-                        fontSize: 13,
-                      }}
-                    >
-                      <span>TOTAL</span>
-                      <span>INR {Math.round(Number(o.total))}</span>
-                    </div>
-                    <div
-                      style={{
-                        textAlign: "center",
-                        marginTop: "2mm",
-                        fontSize: 10,
-                        borderTop: "1px dashed #000",
-                        paddingTop: "1mm",
-                      }}
-                    >
-                      Thank you! Visit again
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-            {/* Block summary page */}
-            {group.blocks.length > 1 && bOrders.length > 1 && (
-              <div className="thermal-page">
-                <div className="thermal-receipt">
-                  <div style={{ textAlign: "center" }}>
-                    <img src="/MM.jpeg" alt="Logo" style={{ height: 48, margin: "0 auto" }} />
-                  </div>
-                  <h1 style={{ textAlign: "center", fontSize: 16, letterSpacing: 1 }}>
-                    MANAPALLE MUTTON
-                  </h1>
-                  <div style={{ textAlign: "center", fontSize: 10, marginBottom: "2mm" }}>
-                    {new Date().toLocaleString()}
-                  </div>
-                  <div style={{ textAlign: "center", fontSize: 10, marginBottom: "2mm" }}>
-                    Call: 9030 90 1233
-                  </div>
-                  <div className="divider-solid" />
-                  <div style={{ textAlign: "center", fontWeight: 800, fontSize: 13 }}>
-                    {group.section} &mdash; {blockName ? `Block ${blockName}` : "ALL BLOCKS"}
-                  </div>
-                  <div style={{ fontSize: 11 }}>Orders: {bOrders.length}</div>
-                  <div className="divider-solid" />
-                  {bOrders.map((o) => (
-                    <div key={o.id} className="row" style={{ fontSize: 11, marginBottom: "0.5mm" }}>
-                      <span>
-                        {o.customer_name} &mdash; {o.order_number}
-                      </span>
-                      <span>INR {Math.round(Number(o.total))}</span>
-                    </div>
-                  ))}
-                  <div className="divider-solid" />
-                  <div className="row" style={{ fontWeight: 800, fontSize: 13 }}>
-                    <span>{blockName ? `Block ${blockName}` : group.section} TOTAL</span>
-                    <span>INR {bTotal}</span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-/* ---------------- Products ---------------- */
 function ProductImageGallery({
   images,
   uploading,
@@ -3748,15 +2235,11 @@ function ProductsTab() {
   const { data: subcategories = [] } = useQuery<Subcategory[]>({
     queryKey: ["admin", "subcategories"],
     queryFn: async () => {
-      try {
-        const rows = await getSubcategories();
-        return [...rows].sort(
-          (a, b) =>
-            (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
-        ) as Subcategory[];
-      } catch {
-        return [];
-      }
+      const rows = await getSubcategories();
+      return [...rows].sort(
+        (a, b) =>
+          (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
+      ) as Subcategory[];
     },
     staleTime: 300_000,
   });
@@ -4894,16 +3377,11 @@ function CategoriesTab() {
   const { data: categories = [], isLoading } = useQuery<Category[]>({
     queryKey: ["admin", "categories"],
     queryFn: async () => {
-      try {
-        const rows = await getCategories();
-        return (rows as unknown as Category[]).sort(
-          (a, b) =>
-            (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
-        );
-      } catch (err) {
-        console.error("Failed to load categories:", err);
-        return [];
-      }
+      const rows = await getCategories();
+      return (rows as unknown as Category[]).sort(
+        (a, b) =>
+          (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
+      );
     },
     staleTime: 300_000,
   });
@@ -5347,15 +3825,11 @@ function SubcategoriesTab() {
   const { data: categories = [] } = useQuery<Category[]>({
     queryKey: ["admin", "categories"],
     queryFn: async () => {
-      try {
-        const rows = await getCategories();
-        return (rows as unknown as Category[]).sort(
-          (a, b) =>
-            (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
-        );
-      } catch {
-        return [];
-      }
+      const rows = await getCategories();
+      return (rows as unknown as Category[]).sort(
+        (a, b) =>
+          (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
+      );
     },
     staleTime: 300_000,
   });
@@ -5363,15 +3837,11 @@ function SubcategoriesTab() {
   const { data: subcategories = [], isLoading } = useQuery<Subcategory[]>({
     queryKey: ["admin", "subcategories"],
     queryFn: async () => {
-      try {
-        const rows = await getSubcategories();
-        return [...rows].sort(
-          (a, b) =>
-            (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
-        ) as Subcategory[];
-      } catch {
-        return [];
-      }
+      const rows = await getSubcategories();
+      return [...rows].sort(
+        (a, b) =>
+          (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER),
+      ) as Subcategory[];
     },
     staleTime: 300_000,
   });
@@ -5766,29 +4236,20 @@ function CommunitiesTab() {
   const [editBlockName, setEditBlockName] = useState("");
   const [popupError, setPopupError] = useState("");
 
-  const { data: communities = [], isLoading: loadingCommunities } = useQuery<Community[]>({
+  const {
+    data: communities = [],
+    isLoading: loadingCommunities,
+    error: communitiesError,
+    refetch: refetchCommunities,
+  } = useQuery<Community[]>({
     queryKey: ["admin", "communities"],
-    queryFn: async () => {
-      try {
-        return (await getCommunities()) as Community[];
-      } catch (err) {
-        console.error("Failed to load communities:", err);
-        return [];
-      }
-    },
+    queryFn: async () => (await getCommunities()) as Community[],
     staleTime: 300_000,
   });
 
   const { data: blocks = [], isLoading: loadingBlocks } = useQuery<Block[]>({
     queryKey: ["admin", "blocks"],
-    queryFn: async () => {
-      try {
-        return (await getBlocks()) as Block[];
-      } catch (err) {
-        console.error("Failed to load blocks:", err);
-        return [];
-      }
-    },
+    queryFn: async () => (await getBlocks()) as Block[],
     staleTime: 300_000,
   });
 
@@ -5863,6 +4324,15 @@ function CommunitiesTab() {
     },
     onError: (err: Error) => alert(`Failed to delete block: ${err.message}`),
   });
+
+  if (communitiesError) {
+    return (
+      <AdminQueryError
+        message={communitiesError.message || "Please try again."}
+        onRetry={() => void refetchCommunities()}
+      />
+    );
+  }
 
   if (loadingCommunities || loadingBlocks)
     return (
@@ -6345,19 +4815,7 @@ function SettingsTab() {
   const [posterSaved, setPosterSaved] = useState(false);
   const [upiId, setUpiId] = useState("");
   const [upiSaved, setUpiSaved] = useState(false);
-  const { data: settings = {}, isLoading } = useQuery<Record<string, string>>({
-    queryKey: ["settings"],
-    queryFn: async () => {
-      try {
-        return await getSettings();
-      } catch (err) {
-        console.error("Failed to load settings:", err);
-        return {};
-      }
-    },
-    staleTime: 60_000,
-  });
-
+  const { data: settings = {}, isLoading, error: settingsError, refetch: refetchSettings } = useSettings();
   const isMaintenance = settings.maintenance_mode === "true";
   const ordersOpen = settings.orders_open !== "false";
 
@@ -6473,6 +4931,15 @@ function SettingsTab() {
       );
     }
   };
+
+  if (settingsError) {
+    return (
+      <AdminQueryError
+        message={settingsError.message || "Please try again."}
+        onRetry={() => void refetchSettings()}
+      />
+    );
+  }
 
   if (isLoading)
     return (

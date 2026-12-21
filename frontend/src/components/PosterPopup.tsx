@@ -3,11 +3,13 @@ import { X, ChevronLeft, ChevronRight } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { getSettings } from "@/lib/api";
 import { lockScroll, unlockScroll } from "@/lib/scroll-lock";
+import { useFocusTrap } from "@/lib/focus-trap";
 
 export function PosterPopup() {
   const [open, setOpen] = useState(true);
   const [index, setIndex] = useState(0);
   const touchX = useRef<number | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   // Posters are managed by the admin (Settings > Popup Posters), max 3.
   const { data: posters = [] } = useQuery<{ src: string; alt: string }[]>({
@@ -46,6 +48,7 @@ export function PosterPopup() {
   }, [posters.length]);
 
   const shouldShow = open && posters.length > 0;
+  useFocusTrap(rootRef, shouldShow);
 
   // Lock body scroll ONLY while visible; always restore.
   useEffect(() => {
@@ -67,6 +70,7 @@ export function PosterPopup() {
 
   return (
     <div
+      ref={rootRef}
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-3 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
