@@ -161,7 +161,6 @@ def main() -> int:
     # block fails with cross-loop errors.
     async def _paid_completion_check() -> tuple[bool, str]:
         from app import db as app_db
-        from app.services.common import deduct_order_stock
         from app.services.payments import STAGING_COLUMNS, create_order_from_pending
 
         await app_db.open_pool()
@@ -190,11 +189,12 @@ def main() -> int:
                 f"SELECT {STAGING_COLUMNS} FROM pending_orders "
                 "WHERE razorpay_order_id = 'order_smoke_paid'"
             )
+            # Stock must be deducted EXACTLY ONCE, inside the completion
+            # transaction — callers must NOT deduct again (the old harness
+            # did, which double-deducted after the in-transaction move).
             created = await create_order_from_pending(
                 dict(staging), "pay_smoke123", None
             )
-            if created:
-                await deduct_order_stock(created["orderId"])
             lines = (
                 await app_db.fetchval(
                     "SELECT COUNT(*) FROM order_items WHERE order_id = $1::uuid",
