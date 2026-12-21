@@ -3,9 +3,31 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from .. import db
+
+PHONE_RE = re.compile(r"^(?:\+?91|0)?([6-9]\d{9})$")
+
+
+def normalize_phone(raw: object) -> str | None:
+    """Canonical 10-digit Indian mobile, or None when unrecognised."""
+    if not isinstance(raw, str):
+        return None
+    match = PHONE_RE.match(raw.strip().replace(" ", "").replace("-", ""))
+    return match.group(1) if match else None
+
+
+def clean_phone(value: Any) -> str | None:
+    """Store mobiles in one canonical form; keep raw text (capped) when
+    the shape is unrecognised rather than rejecting an order that used
+    to be accepted."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()[:20]
+    return normalize_phone(text) or text
+
 
 UNIT_TO_KG: dict[str, float] = {
     "500g": 0.5,

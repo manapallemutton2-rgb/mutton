@@ -84,6 +84,7 @@ import {
   getBlocks,
 } from "@/lib/api";
 import { usePageTitle } from "@/lib/use-page-title";
+import { unitToKg } from "@/lib/cart";
 
 type Product = {
   id: string;
@@ -234,15 +235,6 @@ export default function AdminPage() {
       </div>
     </ConfirmProvider>
   );
-}
-
-function unitToKg(unit: string, quantity: number): number {
-  if (unit === "1kg") return quantity;
-  if (unit === "500g") return quantity * 0.5;
-  if (unit === "750g") return quantity * 0.75;
-  if (unit === "kg") return quantity;
-  if (unit === "piece" || unit === "dozen" || unit === "tray") return 0;
-  return quantity;
 }
 
 function unitLabel(unit: string): string {
@@ -947,6 +939,9 @@ function csvSafe(v: string): string {
 
 /** Items subtotal + platform-fee remainder so receipt lines add up to the total. */
 function feeBreakdown(o: Order, oItems: OrderItem[]): { subtotal: number; fee: number } {
+  // No item lines (legacy blank order): never present the whole total
+  // as "platform fee".
+  if (oItems.length === 0) return { subtotal: 0, fee: 0 };
   const subtotal = Math.round(
     oItems.reduce((sum, it) => sum + Number(it.price) * Number(it.quantity), 0),
   );

@@ -33,9 +33,8 @@ from decimal import Decimal
 from .. import db
 from ..clients import get_http_client
 from ..config import razorpay_credentials
-from ..services.common import convert_quantity, deduct_order_stock, wait_for_paid_order
+from ..services.common import clean_phone, convert_quantity, deduct_order_stock, wait_for_paid_order
 from ..services.pricing import calculate_price_breakdown, js_round
-from ..routers.auth import normalize_phone
 
 log = logging.getLogger("payments")
 
@@ -59,12 +58,7 @@ STAGING_COLUMNS = (
 )
 
 
-def _clean_phone(value: Any) -> str | None:
-    """Canonical 10-digit mobile (see orders.py rationale); keep raw text
-    when the shape is unrecognised rather than rejecting the checkout."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    return normalize_phone(value) or value.strip()
+_clean_phone = clean_phone  # canonical helper (services/common.py)
 
 
 def _clean_email(value: Any) -> str | None:

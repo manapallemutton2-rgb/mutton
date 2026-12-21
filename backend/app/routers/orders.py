@@ -31,7 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from .. import db, ratelimit
 from ..auth import require_customer
 from ..ratelimit import client_key
-from ..services.common import UNIT_TO_KG, convert_quantity, fetch_units
+from ..services.common import UNIT_TO_KG, clean_phone, convert_quantity, fetch_units
 from ..services.pricing import calculate_price_breakdown, js_round
 from .auth import normalize_phone
 
@@ -83,18 +83,7 @@ def _optional_text(value: Any, max_length: int = 500) -> str:
     return value.strip()[:max_length]
 
 
-def _clean_phone(value: Any) -> str | None:
-    """Store mobiles in one canonical form (10 digits).
-
-    Login already normalises, but legacy rows and direct API callers may
-    send +91/spaces/dashes — the admin panels compare last-10-digits,
-    and new writes should simply be clean. Unrecognised shapes are kept
-    as sent rather than rejecting an order that used to be accepted.
-    """
-    text = _optional_text(value, 20)
-    if not text:
-        return None
-    return normalize_phone(text) or text
+_clean_phone = clean_phone  # canonical helper (services/common.py)
 
 
 def _clean_email(value: Any) -> str | None:

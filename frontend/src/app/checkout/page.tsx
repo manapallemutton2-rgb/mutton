@@ -150,6 +150,9 @@ export default function CheckoutPage() {
       quantity: i.quantity,
     }));
     clearCart();
+    // Fresh key for the NEXT order: reusing this one would make the
+    // server return THIS order for an identical repeat purchase.
+    idemRef.current = null;
     setDone(orderNumber);
     setDoneOrder({
       id: orderNumber,

@@ -28,7 +28,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -49,13 +48,13 @@ from ..auth import (
 from ..clients import get_http_client
 from ..config import env, session_secret
 from ..ratelimit import client_key
+from ..services.common import normalize_phone  # noqa: F401  (re-exported for existing imports)
 
 log = logging.getLogger("auth")
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 # Indian mobile numbers: 10 digits starting 6-9, optionally with +91/0 prefix.
-PHONE_RE = re.compile(r"^(?:\+?91|0)?([6-9]\d{9})$")
 
 # Login attempts: 10 per 5 minutes per IP (≈2,880/day ceiling — nowhere near
 # enough to sweep a 4-billion-number space, but plenty for real shoppers).
@@ -70,11 +69,6 @@ DISTINCT_WINDOW = 24 * 3600.0
 _seen_phones: dict[str, dict[str, float]] = {}
 
 
-def normalize_phone(raw: object) -> str | None:
-    if not isinstance(raw, str):
-        return None
-    match = PHONE_RE.match(raw.strip().replace(" ", "").replace("-", ""))
-    return match.group(1) if match else None
 
 
 def _distinct_phone_budget_memory(ip: str, phone: str) -> float | None:
