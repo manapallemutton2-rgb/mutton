@@ -7,7 +7,7 @@
  * message, which is what the UI already displays via `err.message`.
  */
 
-import { clearSession, getToken } from "@/lib/session";
+import { clearSession } from "@/lib/session";
 
 /** Origin the browser calls. Empty by default = same origin as the page. */
 const API_ORIGIN: string = (
@@ -20,35 +20,18 @@ type Args<T> = { data: T };
  * the UI spinning forever (orders/payments included). */
 const DEFAULT_TIMEOUT_MS = 60_000;
 
-/** Pick the session token a path needs.
-
- * `/api/admin/*` mutations require the admin token (except login, which is how
- * you obtain it); `/api/orders/history` requires the customer token. Public
- * reads and checkout carry none.
- *
- * Reads through `getToken()` so the storage key lives in exactly one place.
- */
-function tokenFor(path: string): string | null {
-  if (typeof window === "undefined") return null;
-  if (path.startsWith("/api/admin/") && !path.endsWith("/login")) {
-    return getToken();
-  }
-  if (path.startsWith("/api/orders/history")) {
-    return getToken();
-  }
-  return null;
-}
+// Auth uses the httpOnly `mm_token` cookie (set by the login endpoints
+// and sent automatically on same-origin requests) — no token is ever
+// read from JS storage or attached by hand.
 
 async function request<T = unknown>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
-  const token = tokenFor(path);
   try {
     res = await fetch(`${API_ORIGIN}${path}`, {
       ...init,
       signal: init?.signal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(init?.headers || {}),
       },
     });
@@ -422,12 +405,6 @@ export type AdminCustomers = {
 
 export function adminCustomers() {
   return get<AdminCustomers>("/api/admin/customers?limit=2000");
-}
-
-export function adminUpdateOrderStatus({
-  data,
-}: Args<{ id: string; status: string }>) {
-  return post<{ success: boolean; status: string }>("/api/admin/orders/status", data);
 }
 
 export type AdminOrderRow = {

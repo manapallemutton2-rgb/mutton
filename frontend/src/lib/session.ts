@@ -30,17 +30,6 @@ export function getRole(): UserRole | null {
   return localStorage.getItem(KEY_ROLE) as UserRole | null;
 }
 
-/**
- * Signed session tokens now live in the httpOnly `mm_token` cookie set
- * by the login endpoints — JS never stores or reads them, so an XSS
- * flaw cannot exfiltrate a session. This accessor stays for API
- * compatibility and always returns null (the cookie is sent by the
- * browser automatically on same-origin requests).
- */
-export function getToken(): string | null {
-  return null;
-}
-
 export function setSession(
   name: string,
   phone: string,

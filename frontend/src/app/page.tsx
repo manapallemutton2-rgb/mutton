@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useNavigate } from "@/lib/router";
 import { getPhone, getRole } from "@/lib/session";
 import { recordSiteVisitor } from "@/lib/api";

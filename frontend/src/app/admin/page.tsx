@@ -20,7 +20,6 @@ import {
   Trash2,
   Download,
   Package,
-  ArrowUpDown,
   Calendar,
   Search,
   Loader2,
@@ -235,13 +234,6 @@ export default function AdminPage() {
       </div>
     </ConfirmProvider>
   );
-}
-
-function unitLabel(unit: string): string {
-  if (unit === "piece") return "pcs";
-  if (unit === "dozen") return "dozen";
-  if (unit === "tray") return "tray";
-  return "kg";
 }
 
 function unitCount(unit: string, quantity: number): number {
@@ -4071,13 +4063,6 @@ function ProductsTab() {
     if (!ok) return;
     deleteMutation.mutate(p);
   };
-  const updatePrice = (p: Product, newPrice: string) => {
-    const v = Number(newPrice);
-    if (!Number.isFinite(v) || v <= 0) return;
-    if (v === p.price) return;
-    updateProductMutation.mutate({ id: p.id, updates: { price: v } });
-  };
-
   if (isLoading)
     return (
       <div className="space-y-2">
@@ -5770,7 +5755,6 @@ function SubcategoriesTab() {
 function CommunitiesTab() {
   const queryClient = useQueryClient();
   const confirmDlg = useConfirm();
-  const [newCommunity, setNewCommunity] = useState("");
 
   // Popup states
   const [addingCommunity, setAddingCommunity] = useState(false);
@@ -5813,7 +5797,6 @@ function CommunitiesTab() {
       await adminInsertCommunity({ data: { name } });
     },
     onSuccess: () => {
-      setNewCommunity("");
       setCommunityName("");
       setAddingCommunity(false);
       setPopupError("");

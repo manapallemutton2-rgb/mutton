@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Bluetooth, BluetoothOff, Loader2, X } from "lucide-react";
 import {
   isBluetoothSupported,
-  isPrinterConnected,
   connectPrinter,
   disconnectPrinter,
   setBtCallbacks,

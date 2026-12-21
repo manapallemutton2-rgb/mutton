@@ -4,9 +4,9 @@ import { useNavigate } from "@/lib/router";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Plus, Search, ShoppingCart, X } from "lucide-react";
+import { ArrowLeft, Search, ShoppingCart, X } from "lucide-react";
 import { getPhone, getRole } from "@/lib/session";
-import { addToCart, getCart } from "@/lib/cart";
+import { getCart } from "@/lib/cart";
 import { getProducts, getCategories, getSubcategories } from "@/lib/api";
 import { useSettings } from "@/lib/use-settings";
 import { AppHeader } from "@/components/AppHeader";
@@ -39,23 +39,6 @@ type PublicSubcategory = {
   category_slug: string;
   priority?: number | null;
 };
-
-const SIZE_OPTIONS = [
-  { label: "500g", multiplier: 0.5 },
-  { label: "750g", multiplier: 0.75 },
-  { label: "1kg", multiplier: 1 },
-];
-// Size options for different categories
-const ALL_SIZE_OPTIONS = SIZE_OPTIONS;
-
-// Fish, prawns, and crab products are sold only in 1kg portions.
-function getCategorySizeOptions(categorySlug: string, productName: string) {
-  const fishOnly = `${categorySlug} ${productName}`.toLowerCase();
-  if (/(fish|prawns?|crab)/.test(fishOnly)) {
-    return [{ label: "1kg", multiplier: 1 }];
-  }
-  return ALL_SIZE_OPTIONS;
-}
 
 const FALLBACK_META = { label: "Category", color: "#145B42", bg: "#F3F4F6", image: undefined };
 
@@ -99,7 +82,6 @@ export default function CategoryPage() {
   const { category } = useParams<{ category: string }>();
   const navigate = useNavigate();
   usePageTitle(`${FALLBACK_META.label} - Manapalle Products`);
-  const [added, setAdded] = useState<string | null>(null);
   const [cartTick, setCartTick] = useState(0);
   const [search, setSearch] = useState("");
   const [showClosedPopup, setShowClosedPopup] = useState(false);
@@ -236,27 +218,6 @@ export default function CategoryPage() {
       if (pa !== pb) return pa - pb;
       return a.name.localeCompare(b.name);
     });
-
-  const add = (p: Product, sizeLabel: string, sizePrice: number) => {
-    if (!ordersOpen) {
-      setShowClosedPopup(true);
-      return;
-    }
-    const cart = getCart();
-    const inCart = cart.find((c) => c.product_id === p.id && c.unit === sizeLabel);
-    const inCartQty = inCart ? inCart.quantity : 0;
-    const sizeMultiplier = ALL_SIZE_OPTIONS.find((s) => s.label === sizeLabel)?.multiplier ?? 1;
-    const cartKg = inCartQty * sizeMultiplier;
-    if (p.stock != null && cartKg >= p.stock) {
-      return;
-    }
-    addToCart({ product_id: p.id, name: p.name, unit: sizeLabel, price: sizePrice }, 1);
-    const key = p.id + "|" + sizeLabel;
-    setAdded(key);
-    setTimeout(() => setAdded(null), 1000);
-  };
-
-  const hasSizes = (p: Product) => p.unit === "kg";
 
   // Meat is a menu, not a product list: four member cards, each opening the
   // member's normal category page (where name-matched products also show).

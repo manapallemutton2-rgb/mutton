@@ -18,7 +18,6 @@ import {
 import { calculatePriceBreakdown } from "@/lib/pricing";
 import { getPhone } from "@/lib/session";
 import { getProducts } from "@/lib/api";
-import { useSettings } from "@/lib/use-settings";
 import { usePageTitle } from "@/lib/use-page-title";
 
 function groupItems(items: CartItem[]) {
@@ -35,11 +34,6 @@ export default function CartPage() {
   const navigate = useNavigate();
   usePageTitle("Cart - Manapalle Products");
   const [items, setItems] = useState<CartItem[]>([]);
-
-  const { data: settings = {}, isLoading: settingsLoading } = useSettings();
-
-  // Fail closed while settings load: never promise ordering on a guess.
-  const ordersOpen = !settingsLoading && settings.orders_open !== "false";
 
   const productIds = Array.from(new Set(items.map((i) => i.product_id)));
   const { data: productMeta = { images: {} as Record<string, string>, stock: {} as Record<string, { stock: number | null; unit: string }> } } =

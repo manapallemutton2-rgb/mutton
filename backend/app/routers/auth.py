@@ -94,7 +94,6 @@ async def _distinct_phone_budget(ip: str, phone: str) -> float | None:
     DB-backed (login_phones) so the budget is shared across workers;
     falls back to the in-memory tracker when the row is unavailable.
     """
-    from datetime import datetime, timedelta, timezone
 
     try:
         row = await db.fetchrow(

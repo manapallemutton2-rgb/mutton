@@ -28,7 +28,7 @@ from typing import Any
 from PIL import Image, ImageOps
 
 import anyio
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from .. import db
 from ..auth import require_admin

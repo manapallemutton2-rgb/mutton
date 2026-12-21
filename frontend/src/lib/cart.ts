@@ -9,12 +9,6 @@ import { getPhone } from "@/lib/session";
 
 const BASE_KEY = "mm_cart";
 
-const UNIT_TO_KG: Record<string, number> = {
-  "500g": 0.5,
-  "750g": 0.75,
-  "1kg": 1,
-};
-
 export function unitToKg(unit: string, quantity: number): number {
   if (unit === "1kg") return quantity;
   if (unit === "500g") return quantity * 0.5;
