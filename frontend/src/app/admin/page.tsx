@@ -1955,18 +1955,25 @@ function OrdersTab() {
     refetchInterval: 10_000,
   });
 
+  const orderItemsKey = [
+    "admin",
+    "order_items",
+    allOrders.length,
+    allOrders[0]?.id ?? "",
+  ] as const;
+  const fetchOrderItems = async (): Promise<OrderItem[]> => {
+    const orderIds = allOrders.map((o) => o.id);
+    if (orderIds.length === 0) return [];
+    try {
+      return (await adminListOrderItems({ orderIds })) as OrderItem[];
+    } catch (err) {
+      console.error("Failed to load order items:", err);
+      return [];
+    }
+  };
   const { data: items = [], isLoading: loadingItems } = useQuery<OrderItem[]>({
-    queryKey: ["admin", "order_items", allOrders.length, allOrders[0]?.id ?? ""],
-    queryFn: async () => {
-      const orderIds = allOrders.map((o) => o.id);
-      if (orderIds.length === 0) return [];
-      try {
-        return (await adminListOrderItems({ orderIds })) as OrderItem[];
-      } catch (err) {
-        console.error("Failed to load order items:", err);
-        return [];
-      }
-    },
+    queryKey: orderItemsKey,
+    queryFn: fetchOrderItems,
     staleTime: 30_000,
   });
 
@@ -2104,14 +2111,17 @@ function OrdersTab() {
   // freshest cached items (falls back to what's already loaded).
   const freshItems = async (): Promise<OrderItem[]> => {
     try {
-      await queryClient.refetchQueries({ queryKey: ["admin", "order_items"] });
+      // Exact current key + forced refetch; returns the fresh data
+      // directly (guessing getQueriesData()[0] can hit a stale entry
+      // left by an older orders snapshot).
+      return await queryClient.fetchQuery({
+        queryKey: orderItemsKey,
+        queryFn: fetchOrderItems,
+        staleTime: 0,
+      });
     } catch {
-      // fall through with whatever is loaded
+      return items;
     }
-    const cached = queryClient.getQueriesData<OrderItem[]>({
-      queryKey: ["admin", "order_items"],
-    });
-    return cached[0]?.[1] ?? items;
   };
 
   const doPrint = useCallback(
