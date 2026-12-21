@@ -414,6 +414,54 @@ def main() -> int:
             f"{res.status_code} stock={stock}",
         )
 
+        # Regression: COD weight packs must price by weight (4 x 500g of a
+        # Rs.499.99/kg product = Rs.1000 + 2% fee = Rs.1020, stock -2kg) —
+        # the COD path previously charged the full per-kg price per pack.
+        res = client.post(
+            "/api/orders/place",
+            json={
+                "order": {
+                    "phone": "9812345670",
+                    "customer_name": "Smoke Buyer",
+                    "flat_no": "101",
+                    "alt_phone": None,
+                    "email": None,
+                    "packing_note": None,
+                    "community_id": ids["community_id"],
+                    "block_id": ids["block_id"],
+                    "community_name": "Smoke Valley",
+                    "block_name": "Tower 1",
+                    "total": 1,
+                },
+                "items": [
+                    {
+                        "product_id": product_id,
+                        "product_name": "Smoke Mutton",
+                        "unit": "500g",
+                        "price": 1,
+                        "quantity": 4,
+                    }
+                ],
+            },
+        )
+        wg_number = res.json().get("orderNumber", "") if res.status_code == 200 else ""
+        wg_total = (
+            asyncio.run(_scalar("SELECT total FROM orders WHERE order_number = $1", wg_number))
+            if wg_number
+            else None
+        )
+        wg_stock = asyncio.run(
+            _scalar("SELECT stock FROM products WHERE id = $1::uuid", product_id)
+        )
+        check(
+            "COD 500g packs priced by weight (total 1020, stock -2kg)",
+            res.status_code == 200
+            and wg_total is not None
+            and float(wg_total) == 1020.0
+            and float(wg_stock) == 94.0,
+            f"{res.status_code} total={wg_total} stock={wg_stock}",
+        )
+
         # -------------------------------------------------- visitor + reports
         res = client.post(
             "/api/site/visitor",

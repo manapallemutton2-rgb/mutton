@@ -27,7 +27,7 @@ from fastapi import APIRouter, Request
 
 from .. import db, ratelimit
 from ..ratelimit import client_key
-from ..services.common import convert_quantity, fetch_units
+from ..services.common import UNIT_TO_KG, convert_quantity, fetch_units
 from ..services.pricing import calculate_price_breakdown, js_round
 from .auth import normalize_phone
 
@@ -148,7 +148,8 @@ async def _price_items(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
     products: dict[str, dict[str, Any]] = {}
     if product_ids:
         rows = await db.fetch(
-            "SELECT id, name, unit, price, stock FROM products WHERE id = ANY($1::uuid[])",
+            "SELECT id, name, unit, price, stock FROM products "
+            "WHERE id = ANY($1::uuid[]) AND active = TRUE",
             product_ids,
         )
         products = {row["id"]: row for row in rows}
@@ -174,7 +175,13 @@ async def _price_items(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
             raise RuntimeError(f'Invalid unit for "{product["name"]}".')
 
         quantity = float(item["quantity"])
-        line_price = js_round(float(product["price"]))
+        # Weight packs (500g/750g) must price at the matching fraction of
+        # the per-kg price — exactly as the online path does. Without the
+        # multiplier a 500g pack was charged the full per-kg price.
+        if product_unit == "kg":
+            line_price = js_round(float(product["price"]) * UNIT_TO_KG.get(unit, 1.0))
+        else:
+            line_price = js_round(float(product["price"]))
         subtotal += js_round(line_price * quantity)
 
         priced.append(

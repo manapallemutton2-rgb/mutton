@@ -143,7 +143,7 @@ async def validate_items_and_price(
     if product_ids:
         rows = await db.fetch(
             "SELECT id, name, unit, stock, price FROM products "
-            "WHERE id = ANY($1::uuid[])",
+            "WHERE id = ANY($1::uuid[]) AND active = TRUE",
             product_ids,
         )
         products_by_id = {str(row["id"]): row for row in rows}
