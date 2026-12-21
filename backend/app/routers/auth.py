@@ -5,29 +5,35 @@ involved, so anybody could read anybody's order history by editing a key.
 Login now goes through the backend, which signs a token bound to the phone
 number; `/api/orders/history` refuses any other phone.
 
-**Known limitation (documented deliberately):** login still accepts any phone
-number without proving ownership of it — there is no OTP, because the shop has
-no transactional SMS/WhatsApp provider (AiSensy is campaign-based). Until one
-is added, possession of a phone number is the authentication factor.
-
-What this module *does* do is make harvesting impractical:
+**OTP (optional, env-gated):** with ``OTP_LOGIN_ENABLED=1`` the first
+login call sends a 6-digit code to the phone via AiSensy WhatsApp
+(``AISENSY_OTP_CAMPAIGN_NAME``, falling back to the order campaign) and
+returns ``{otp_required: true}`` with NO token; the client resubmits
+with ``otp_code`` to receive the token. Challenges are stored hashed
+(HMAC with the session secret), expire in 10 minutes and die after 5
+wrong attempts. The flag defaults OFF because it depends on an
+approved AiSensy OTP template actually delivering — enable it only
+after a successful test send to your own number. With it off, login
+accepts any phone (possession-of-number model), bounded by:
 
   * a hard per-IP budget on login attempts, so one host cannot mint tokens for
     thousands of numbers;
   * a per-phone budget, so a single number cannot be re-issued endlessly;
-  * a bounded distinct-phone budget per IP per day, which is what actually
-    caps enumeration volume.
-
-The complete fix is an OTP sent to the phone — see `verify_otp` notes in the
-README.
+  * a bounded distinct-phone budget per IP per day (DB-backed, shared
+    across workers), which is what actually caps enumeration volume.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import logging
 import re
+import secrets
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Request
+import httpx
+from fastapi import APIRouter, Cookie, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from .. import db, ratelimit
@@ -35,9 +41,13 @@ from ..auth import (
     CUSTOMER,
     CUSTOMER_TTL_SECONDS,
     clear_token_cookie,
+    extract_token,
     issue_token,
     set_token_cookie,
+    verify_token,
 )
+from ..clients import get_http_client
+from ..config import env, session_secret
 from ..ratelimit import client_key
 
 log = logging.getLogger("auth")
@@ -129,8 +139,52 @@ async def _distinct_phone_budget(ip: str, phone: str) -> float | None:
     return None
 
 
+def _otp_enabled() -> bool:
+    return (env("OTP_LOGIN_ENABLED") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _otp_hash(phone: str, code: str) -> str:
+    return hmac.new(
+        session_secret().encode("utf-8"), f"{phone}:{code}".encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+
+async def _deliver_otp(phone: str, code: str) -> bool:
+    """Send the login code via AiSensy WhatsApp. Module-level so tests can
+    substitute delivery; returns False when unconfigured or rejected."""
+    api_key = env("AISENSY_API_KEY")
+    campaign = env("AISENSY_OTP_CAMPAIGN_NAME") or env("AISENSY_CAMPAIGN_NAME")
+    if not api_key or not campaign:
+        return False
+    try:
+        res = await get_http_client().post(
+            "https://backend.aisensy.com/campaign/t1/api/v2",
+            timeout=httpx.Timeout(10.0, connect=5.0),
+            json={
+                "apiKey": api_key,
+                "campaignName": campaign,
+                "destination": "91" + phone,
+                "userName": "Customer",
+                "templateParams": [code],
+                "source": env("AISENSY_SOURCE") or "website-login-otp",
+                "attributes": {},
+            },
+        )
+        if not res.is_success or res.status_code >= 400:
+            log.warning("OTP send rejected by AiSensy")
+            return False
+        try:
+            data = res.json()
+        except Exception:  # noqa: BLE001
+            data = {}
+        return not (isinstance(data, dict) and data.get("success") is False)
+    except Exception:  # noqa: BLE001
+        log.exception("OTP delivery failed")
+        return False
+
+
 @router.post("/login")
-async def customer_login(payload: dict, request: Request) -> dict:
+async def customer_login(payload: dict, request: Request):
     name = payload.get("name")
     phone = normalize_phone(payload.get("phone"))
 
@@ -159,6 +213,48 @@ async def customer_login(payload: dict, request: Request) -> dict:
         raise RuntimeError(
             "Too many different numbers from this device. Please try again later."
         )
+
+    # Optional OTP gate (OTP_LOGIN_ENABLED=1). Step 1 (no code sent):
+    # issue a challenge and deliver it; step 2 (code supplied): verify
+    # against the stored HMAC before any token is minted.
+    if _otp_enabled():
+        code_input = payload.get("otp_code")
+        if not (isinstance(code_input, str) and code_input.strip()):
+            code = f"{secrets.randbelow(900000) + 100000:06d}"
+            await db.execute(
+                """
+                INSERT INTO otp_challenges (phone, code_hash, expires_at, attempts)
+                VALUES ($1, $2, now() + interval '10 minutes', 0)
+                ON CONFLICT (phone) DO UPDATE
+                   SET code_hash = EXCLUDED.code_hash,
+                       expires_at = EXCLUDED.expires_at,
+                       attempts = 0
+                """,
+                phone,
+                _otp_hash(phone, code),
+            )
+            if not await _deliver_otp(phone, code):
+                await db.execute("DELETE FROM otp_challenges WHERE phone = $1", phone)
+                raise RuntimeError(
+                    "Could not send OTP right now. Please try again in a few minutes."
+                )
+            return JSONResponse({"otp_required": True, "phone": phone})
+        row = await db.fetchrow(
+            "SELECT code_hash, expires_at, attempts FROM otp_challenges WHERE phone = $1",
+            phone,
+        )
+        if row is None or row["expires_at"] is None or row["expires_at"] < datetime.now(timezone.utc):
+            raise RuntimeError("OTP expired. Please request a new one.")
+        if int(row["attempts"]) >= 5:
+            await db.execute("DELETE FROM otp_challenges WHERE phone = $1", phone)
+            raise RuntimeError("Too many incorrect attempts. Please request a new OTP.")
+        if not hmac.compare_digest(_otp_hash(phone, code_input.strip()), str(row["code_hash"])):
+            await db.execute(
+                "UPDATE otp_challenges SET attempts = attempts + 1 WHERE phone = $1",
+                phone,
+            )
+            raise RuntimeError("Incorrect OTP. Please try again.")
+        await db.execute("DELETE FROM otp_challenges WHERE phone = $1", phone)
 
     # Community picked at login (list pick or typed "Others" name).
     # Optional at the API level for older clients; the login form
@@ -204,6 +300,26 @@ async def customer_login(payload: dict, request: Request) -> dict:
     )
     set_token_cookie(resp, request, token, CUSTOMER_TTL_SECONDS)
     return resp
+
+
+@router.get("/me")
+async def whoami(
+    authorization: str | None = Header(default=None),
+    mm_token: str | None = Cookie(default=None),
+) -> dict:
+    """Who the presented token (header or cookie) belongs to.
+
+    Lets the web shell/admin guard derive role from the SERVER-validated
+    token instead of trusting editable localStorage flags.
+    """
+    payload = verify_token(extract_token(authorization, mm_token))
+    if payload is None:
+        raise HTTPException(status_code=401, detail="Not logged in.")
+    kind = payload.get("k")
+    return {
+        "kind": kind,
+        "phone": str(payload.get("s") or "") if kind == CUSTOMER else None,
+    }
 
 
 @router.post("/logout")

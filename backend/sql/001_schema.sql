@@ -157,6 +157,17 @@ CREATE INDEX IF NOT EXISTS idx_customer_logins_first_seen
 CREATE INDEX IF NOT EXISTS idx_site_visitors_first_seen
   ON site_visitors(first_seen DESC);
 
+-- ------------------------------------------------------------ otp challenges
+-- Login OTPs (only used when OTP_LOGIN_ENABLED=1): HMAC hashes only,
+-- 10-minute expiry, locked after 5 wrong attempts.
+CREATE TABLE IF NOT EXISTS otp_challenges (
+  phone TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  attempts INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- --------------------------------------------------------------- rate limits
 -- Fixed-window counters shared across uvicorn workers (see ratelimit.py).
 CREATE TABLE IF NOT EXISTS rate_limits (
