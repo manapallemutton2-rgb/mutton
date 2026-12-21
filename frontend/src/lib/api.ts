@@ -78,7 +78,13 @@ async function request<T = unknown>(path: string, init?: RequestInit): Promise<T
     // An expired/invalid admin token sends the operator back to the login screen
     // instead of silently failing every save. `clearSession()` also fires the
     // `session-updated` event the header listens to.
-    if (res.status === 401 && path.startsWith("/api/admin/")) {
+    if (
+      res.status === 401 &&
+      (path.startsWith("/api/admin/") ||
+        path.startsWith("/api/orders/") ||
+        path.startsWith("/api/payments/") ||
+        path.startsWith("/api/whatsapp/"))
+    ) {
       if (typeof window !== "undefined") {
         clearSession();
       }
@@ -113,13 +119,23 @@ export function validateAdminLogin({ data }: Args<{ adminId: string; password: s
 
 export function customerLogin({
   data,
-}: Args<{ name: string; phone: string; community_name?: string | null }>) {
+}: Args<{
+  name: string;
+  phone: string;
+  community_name?: string | null;
+  otp_code?: string;
+}>) {
   return post<{
-    token: string;
-    phone: string;
-    name: string;
-    community_name: string | null;
+    token?: string;
+    phone?: string;
+    name?: string;
+    community_name?: string | null;
+    otp_required?: boolean;
   }>("/api/auth/login", data);
+}
+
+export function getMe() {
+  return get<{ kind: string | null; phone: string | null }>("/api/auth/me");
 }
 
 // ------------------------------------------------- public reads (catalog)
@@ -360,7 +376,14 @@ export async function adminListOrderItems({ orderIds }: { orderIds: string[] }) 
       .join(",");
     batches.push(get<AdminOrderItemRow[]>(`/api/admin/order-items?order_ids=${csv}`));
   }
-  return (await Promise.all(batches)).flat();
+  // Bounded concurrency: 20 parallel batch requests at the order cap was
+  // a self-inflicted spike on every print/poll.
+  const out: AdminOrderItemRow[] = [];
+  for (let i = 0; i < batches.length; i += 4) {
+    const chunk = await Promise.all(batches.slice(i, i + 4));
+    out.push(...chunk.flat());
+  }
+  return out;
 }
 
 export function adminListProducts() {
@@ -501,7 +524,7 @@ type PaymentInput = {
 
 export function createRazorpayOrder({
   data,
-}: Args<{ amount: number; items: OrderItemInput[]; order: OrderInput }>) {
+}: Args<{ amount: number; items: OrderItemInput[]; order: OrderInput; idempotency_key?: string }>) {
   return post<{ orderId: string; amount: number; currency: string; keyId: string }>(
     "/api/payments/create-order",
     data,
@@ -515,7 +538,9 @@ export function placePaidOrder({
 }
 
 /** Cash on delivery: no Razorpay call, the order is written straight away. */
-export function placeCodOrder({ data }: Args<{ order: OrderInput; items: OrderItemInput[] }>) {
+export function placeCodOrder({
+  data,
+}: Args<{ order: OrderInput; items: OrderItemInput[]; idempotency_key?: string }>) {
   return post<{ success: boolean; orderNumber: string }>("/api/orders/place", data);
 }
 

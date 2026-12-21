@@ -137,6 +137,7 @@ type Order = {
 type OrderItem = {
   id: string;
   order_id: string;
+  product_id?: string | null;
   product_name: string;
   unit: string;
   price: number;
@@ -163,13 +164,21 @@ export default function AdminPage() {
   const [authed, setAuthed] = useState(false);
 
   useEffect(() => {
-    const p = getPhone();
-    const role = getRole();
-    if (!p || role !== "admin") {
-      navigate({ to: "/login" });
-    } else {
-      setAuthed(true);
-    }
+    const check = () => {
+      const p = getPhone();
+      const role = getRole();
+      if (!p || role !== "admin") {
+        setAuthed(false);
+        navigate({ to: "/login" });
+      } else {
+        setAuthed(true);
+      }
+    };
+    check();
+    // api.ts clears the session on any admin 401 and dispatches this —
+    // without it, expired sessions silently rendered empty tabs.
+    window.addEventListener("session-updated", check);
+    return () => window.removeEventListener("session-updated", check);
   }, [navigate]);
 
   if (!authed) return null;
@@ -931,6 +940,20 @@ function sumOf(orders: Order[]): number {
   return Math.round(orders.reduce((s, o) => s + Number(o.total), 0));
 }
 
+/** Neutralise spreadsheet formula injection in CSV cells. */
+function csvSafe(v: string): string {
+  return /^[=+\-@\t\r]/.test(v) ? "'" + v : v;
+}
+
+/** Items subtotal + platform-fee remainder so receipt lines add up to the total. */
+function feeBreakdown(o: Order, oItems: OrderItem[]): { subtotal: number; fee: number } {
+  const subtotal = Math.round(
+    oItems.reduce((sum, it) => sum + Number(it.price) * Number(it.quantity), 0),
+  );
+  const fee = Math.max(0, Math.round(Number(o.total)) - subtotal);
+  return { subtotal, fee };
+}
+
 /** Split orders into the two payment groups, in a stable order. */
 function splitByPayment(orders: Order[]): { online: Order[]; cash: Order[] } {
   return {
@@ -1149,14 +1172,14 @@ function CustomersTab() {
   // blob-download pattern as the Orders tab CSV export.
   const downloadCustomersCsv = () => {
     if (rows.length === 0) return;
-    const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const esc = (v: string) => `"${csvSafe(v).replace(/"/g, '""')}"`;
     const lines = [
       ["#", "Name", "Mobile", "Community", "Status", "Orders", "First login", "Last login"].join(","),
       ...rows.map((r, idx) =>
         [
           String(idx + 1),
           esc(r.name),
-          r.phone,
+          csvSafe(r.phone),
           esc(r.community_name || ""),
           r.order_count > 0 ? "Ordered" : "Not ordered",
           String(r.order_count),
@@ -1363,7 +1386,11 @@ function ItemSalesTab() {
       try {
         const rows = await adminListOrders();
         return rows
-          .filter((o) => o.payment_status === "paid" || o.payment_status === "unpaid")
+          .filter(
+            (o) =>
+              (o.payment_status === "paid" || o.payment_status === "unpaid") &&
+              o.fulfillment_status !== "cancelled",
+          )
           .map((o) => ({ id: o.id, created_at: o.created_at })) as unknown as Order[];
       } catch {
         return [];
@@ -1426,33 +1453,39 @@ function ItemSalesTab() {
 
   const filteredItems = items.filter((i) => filteredOrderIds.has(i.order_id));
 
-  // Get current stock from products
+  // Get current stock from products (by id — names can collide/rename)
   const productStockMap = new Map<string, number | null>();
-  products.forEach((p) => productStockMap.set(p.name, p.stock ?? null));
+  products.forEach((p) => productStockMap.set(p.id, p.stock ?? null));
 
-  // Aggregate by product
+  // Aggregate by product + unit; orderCount counts DISTINCT orders,
+  // not item lines (a 2-line order used to count twice).
   const productMap = new Map<string, ItemStat>();
+  const orderSets = new Map<string, Set<string>>();
   filteredItems.forEach((it) => {
-    const existing = productMap.get(it.product_name);
+    const key = `${it.product_id ?? it.product_name}|${it.unit}`;
     const amt = Number(it.price) * Number(it.quantity);
     const kg = unitToKg(it.unit, it.quantity);
     const pcs = unitCount(it.unit, it.quantity);
+    const seen = orderSets.get(key) ?? new Set<string>();
+    seen.add(it.order_id);
+    orderSets.set(key, seen);
+    const existing = productMap.get(key);
     if (existing) {
       existing.qty += it.quantity;
       existing.kgSold += kg;
       existing.pcsSold += pcs;
       existing.revenue += amt;
-      existing.orderCount += 1;
+      existing.orderCount = seen.size;
     } else {
-      productMap.set(it.product_name, {
+      productMap.set(key, {
         name: it.product_name,
         unit: it.unit,
         qty: it.quantity,
         kgSold: kg,
         pcsSold: pcs,
         revenue: amt,
-        orderCount: 1,
-        currentStock: productStockMap.get(it.product_name) ?? null,
+        orderCount: seen.size,
+        currentStock: it.product_id ? (productStockMap.get(it.product_id) ?? null) : null,
       });
     }
   });
@@ -1886,13 +1919,16 @@ function OrdersTab() {
   const [selected, setSelected] = useState<string>("");
   const [printMode, setPrintMode] = useState<PrintMode>("a4");
   const [printScope, setPrintScope] = useState<PrintScope>(null);
+  // Frozen copy of exactly what was on screen at print-click time, so a
+  // 10s poll landing mid-print can never swap orders/items under the sheets.
+  const [printSnap, setPrintSnap] = useState<{ orders: Order[]; items: OrderItem[]; title: string } | null>(null);
   const [page, setPage] = useState(0);
   const [selectedDate, setSelectedDate] = useState<string>(todayDateString());
   // "all" keeps the day's whole list; the other two isolate one payment kind.
   const [paymentFilter, setPaymentFilter] = useState<"all" | "online" | "cash">("all");
   const [newOrderAlert, setNewOrderAlert] = useState<Order | null>(null);
   const { data: settings = {} } = useQuery<Record<string, string>>({
-    queryKey: ["admin", "orders-settings"],
+    queryKey: ["settings"],
     queryFn: async () => {
       try {
         return await getSettings();
@@ -1911,7 +1947,7 @@ function OrdersTab() {
     const newValue = ordersOpen ? "false" : "true";
     await adminUpdateSettings({ data: { key: "orders_open", value: newValue } });
     queryClient.invalidateQueries({ queryKey: ["admin", "orders-settings"] });
-    queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+    queryClient.invalidateQueries({ queryKey: ["settings"] });
     queryClient.invalidateQueries({ queryKey: ["settings"] });
   };
 
@@ -1919,7 +1955,7 @@ function OrdersTab() {
     const newValue = isMaintenance ? "false" : "true";
     await adminUpdateSettings({ data: { key: "maintenance_mode", value: newValue } });
     queryClient.invalidateQueries({ queryKey: ["admin", "orders-settings"] });
-    queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+    queryClient.invalidateQueries({ queryKey: ["settings"] });
     queryClient.invalidateQueries({ queryKey: ["settings"] });
   };
 
@@ -1942,7 +1978,9 @@ function OrdersTab() {
       try {
         const rows = await adminListOrders();
         return rows.filter(
-          (o) => o.payment_status === "paid" || o.payment_status === "unpaid",
+          (o) =>
+            (o.payment_status === "paid" || o.payment_status === "unpaid") &&
+            o.fulfillment_status !== "cancelled",
         ) as Order[];
       } catch (err) {
         console.error("Failed to load orders:", err);
@@ -1979,6 +2017,7 @@ function OrdersTab() {
 
   // Buzzer sound for new orders - try Web Audio API, fallback to HTMLAudioElement
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const upiIdForPrintRef = useRef("");
   const buzzerBufferRef = useRef<AudioBuffer | null>(null);
   const fallbackAudioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -2072,6 +2111,10 @@ function OrdersTab() {
   // while loading, and seeding on that would make the whole order history
   // look "new" the moment it arrived.
   const seenOrdersRef = useRef<Map<string, string> | null>(null);
+  const alertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (loadingOrders) return;
@@ -2097,7 +2140,8 @@ function OrdersTab() {
           buzzed = true;
         }
         setNewOrderAlert(order);
-        setTimeout(() => setNewOrderAlert(null), 5000);
+        if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
+        alertTimerRef.current = setTimeout(() => setNewOrderAlert(null), 5000);
       }
     }
     seenOrdersRef.current = new Map(allOrders.map((o) => [o.id, o.payment_status]));
@@ -2124,24 +2168,77 @@ function OrdersTab() {
     }
   };
 
+  const computePrintSnap = (scope: PrintScope, snapItems: OrderItem[]) => {
+    if (!scope) return null;
+    let orders: Order[] = [];
+    let title = "";
+    if (scope.kind === "community") {
+      orders = allOrders.filter(
+        (o) => isSameDay(scope.date, o.created_at) && o.community_name === scope.communityName,
+      );
+      title = `${scope.communityName} \u00b7 ${formatDDMMYYYY(scope.date)}`;
+    } else if (scope.kind === "block") {
+      orders = allOrders.filter(
+        (o) =>
+          isSameDay(scope.date, o.created_at) &&
+          o.community_name === scope.communityName &&
+          o.block_name === scope.blockName,
+      );
+      title = `${scope.communityName} - Block ${scope.blockName} \u00b7 ${formatDDMMYYYY(scope.date)}`;
+    } else {
+      orders = allOrders.filter((o) => o.order_number === scope.orderNumber);
+      title = "Single Order";
+    }
+    if (scope.kind !== "order" && scope.payment) {
+      const online = scope.payment === "online";
+      orders = orders.filter((o) => (online ? isPaidOnline(o) : !isPaidOnline(o)));
+      title += online ? " \u00b7 Online paid" : " \u00b7 Cash on delivery";
+    }
+    return { orders, items: snapItems, title };
+  };
+
   const doPrint = useCallback(
     async (mode: PrintMode, scope: PrintScope) => {
-      await freshItems();
+      const fresh = await freshItems();
+      const snap = computePrintSnap(scope, fresh);
+      // Warm the QR generator for COD amounts so CodQr images are ready
+      // before window.print() (previously they raced the print dialog).
+      if (snap && upiIdForPrintRef.current) {
+        try {
+          const mod = await import("qrcode");
+          const amounts = Array.from(
+            new Set(snap.orders.filter((o) => !isPaidOnline(o)).map((o) => Number(o.total))),
+          );
+          await Promise.all(
+            amounts.map((am) =>
+              mod.default.toDataURL(
+                `upi://pay?pa=${encodeURIComponent(upiIdForPrintRef.current)}&pn=${encodeURIComponent("Manapalle Products")}&am=${am.toFixed(2)}&cu=INR`,
+                { width: 256, margin: 1 },
+              ),
+            ),
+          );
+        } catch {
+          // QR is a convenience on COD bills; never block printing on it.
+        }
+      }
+      setPrintSnap(snap);
       setPrintMode(mode);
-    setPrintScope(scope);
-    if (mode === "thermal") document.body.classList.add("printing-thermal");
-    setTimeout(() => {
-      window.scrollTo(0, 0);
+      setPrintScope(scope);
+      if (mode === "thermal") document.body.classList.add("printing-thermal");
       setTimeout(() => {
-        window.print();
+        window.scrollTo(0, 0);
         setTimeout(() => {
-          document.body.classList.remove("printing-thermal");
-          setPrintScope(null);
-        }, 1000);
+          window.print();
+          setTimeout(() => {
+            document.body.classList.remove("printing-thermal");
+            setPrintScope(null);
+            setPrintSnap(null);
+          }, 1000);
+        }, 900);
       }, 500);
-    }, 500);
     },
-    [freshItems],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [freshItems, allOrders],
   );
 
   const doBtPrint = useCallback(
@@ -2270,15 +2367,15 @@ function OrdersTab() {
         )
         .join(" | ");
       const date = new Date(o.created_at).toLocaleString();
-      const escape = (s: string) => `"${(s || "").replace(/"/g, '""')}"`;
+      const escape = (s: string) => `"${csvSafe(s || "").replace(/"/g, '""')}"`;
       rows.push(
         [
           o.order_number,
           escape(date),
           escape(o.customer_name),
           escape(o.flat_no),
-          o.phone,
-          o.alt_phone || "",
+          csvSafe(o.phone),
+          csvSafe(o.alt_phone || ""),
           escape(o.community_name),
           escape(o.block_name),
           escape(o.packing_note || ""),
@@ -2318,7 +2415,7 @@ function OrdersTab() {
 
   // Shop UPI ID for per-bill COD QR codes (Settings tab writes it).
   const { data: adminSettings = {} } = useQuery<Record<string, string>>({
-    queryKey: ["admin", "settings"],
+    queryKey: ["settings"],
     queryFn: async () => {
       try {
         return await getSettings();
@@ -2329,6 +2426,7 @@ function OrdersTab() {
     staleTime: 60_000,
   });
   const upiId = (adminSettings.upi_id || "").trim();
+  upiIdForPrintRef.current = upiId;
 
   if (isLoading)
     return (
@@ -2399,10 +2497,15 @@ function OrdersTab() {
     printTitle = "Single Order";
   }
 
+  if (printSnap && printScope) {
+    printOrders = printSnap.orders;
+    printTitle = printSnap.title;
+  }
+
   // A press from inside one pile (Online paid / Cash on delivery) prints
   // only that pile. Without it the sheets split and print both sections,
   // which is what the buttons above the piles are for.
-  if (printScope && printScope.kind !== "order" && printScope.payment) {
+  if (!printSnap && printScope && printScope.kind !== "order" && printScope.payment) {
     const online = printScope.payment === "online";
     printOrders = printOrders.filter((o) => (online ? isPaidOnline(o) : !isPaidOnline(o)));
     printTitle += online ? " · Online paid" : " · Cash on delivery";
@@ -2676,13 +2779,13 @@ function OrdersTab() {
       )}
 
       {printScope && printMode === "a4" && (
-        <PrintSheet title={printTitle} orders={printOrders} items={items} upiId={upiId} />
+        <PrintSheet title={printTitle} orders={printOrders} items={printSnap?.items ?? items} upiId={upiId} />
       )}
       {printScope && printMode === "thermal" && (
         <ThermalSheet
           title={printTitle}
           orders={printOrders}
-          items={items}
+          items={printSnap?.items ?? items}
           groupByBlock={printScope.kind === "community"}
           upiId={upiId}
         />
@@ -3147,6 +3250,21 @@ function PrintSheet({
                             })}
                           </tbody>
                         </table>
+                        {(() => {
+                          const fb = feeBreakdown(o, oItems);
+                          return fb.fee > 0 ? (
+                            <>
+                              <div className="mt-0.5 flex justify-between text-[11px] text-gray-600">
+                                <span>Subtotal</span>
+                                <span>INR {fb.subtotal}</span>
+                              </div>
+                              <div className="flex justify-between text-[11px] text-gray-600">
+                                <span>Platform fee (2%)</span>
+                                <span>INR {fb.fee}</span>
+                              </div>
+                            </>
+                          ) : null;
+                        })()}
                         <div className="mt-0.5 flex justify-between border-t-2 border-black pt-0.5 font-bold text-xs">
                           <span>
                             Total
@@ -3379,6 +3497,21 @@ function ThermalSheet({
                         })}
                       </tbody>
                     </table>
+                    {(() => {
+                      const fb = feeBreakdown(o, oItems);
+                      return fb.fee > 0 ? (
+                        <>
+                          <div className="row" style={{ fontSize: 11, marginTop: "1mm" }}>
+                            <span>Subtotal</span>
+                            <span>INR {fb.subtotal}</span>
+                          </div>
+                          <div className="row" style={{ fontSize: 11 }}>
+                            <span>Platform fee (2%)</span>
+                            <span>INR {fb.fee}</span>
+                          </div>
+                        </>
+                      ) : null;
+                    })()}
                     <div
                       className="row"
                       style={{
@@ -6235,7 +6368,7 @@ function SettingsTab() {
   const [upiId, setUpiId] = useState("");
   const [upiSaved, setUpiSaved] = useState(false);
   const { data: settings = {}, isLoading } = useQuery<Record<string, string>>({
-    queryKey: ["admin", "settings"],
+    queryKey: ["settings"],
     queryFn: async () => {
       try {
         return await getSettings();
@@ -6274,25 +6407,25 @@ function SettingsTab() {
   const toggleMaintenance = async () => {
     const newValue = isMaintenance ? "false" : "true";
     await adminUpdateSettings({ data: { key: "maintenance_mode", value: newValue } });
-    queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+    queryClient.invalidateQueries({ queryKey: ["settings"] });
   };
 
   const toggleOrdersOpen = async () => {
     const newValue = ordersOpen ? "false" : "true";
     await adminUpdateSettings({ data: { key: "orders_open", value: newValue } });
-    queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+    queryClient.invalidateQueries({ queryKey: ["settings"] });
   };
 
   const saveUpiId = async () => {
     await adminUpdateSettings({ data: { key: "upi_id", value: upiId.trim() } });
-    queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+    queryClient.invalidateQueries({ queryKey: ["settings"] });
     setUpiSaved(true);
     setTimeout(() => setUpiSaved(false), 2000);
   };
 
   const saveMessage = async () => {
     await adminUpdateSettings({ data: { key: "maintenance_message", value: maintenanceMsg } });
-    queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+    queryClient.invalidateQueries({ queryKey: ["settings"] });
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
@@ -6303,7 +6436,7 @@ function SettingsTab() {
     await adminUpdateSettings({
       data: { key: "popup_message", value: popupMsg || "Grab it faster!" },
     });
-    queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+    queryClient.invalidateQueries({ queryKey: ["settings"] });
     setPopupSaved(true);
     setTimeout(() => setPopupSaved(false), 2000);
   };
@@ -6313,7 +6446,7 @@ function SettingsTab() {
     await adminUpdateSettings({
       data: { key: "popup_posters", value: JSON.stringify(next) },
     });
-    queryClient.invalidateQueries({ queryKey: ["admin", "settings"] });
+    queryClient.invalidateQueries({ queryKey: ["settings"] });
     queryClient.invalidateQueries({ queryKey: ["popup", "posters"] });
     setPosterSaved(true);
     setTimeout(() => setPosterSaved(false), 2000);

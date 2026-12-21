@@ -30,10 +30,15 @@ export function getRole(): UserRole | null {
   return localStorage.getItem(KEY_ROLE) as UserRole | null;
 }
 
-/** Signed session token issued by the backend (see backend/app/auth.py). */
+/**
+ * Signed session tokens now live in the httpOnly `mm_token` cookie set
+ * by the login endpoints — JS never stores or reads them, so an XSS
+ * flaw cannot exfiltrate a session. This accessor stays for API
+ * compatibility and always returns null (the cookie is sent by the
+ * browser automatically on same-origin requests).
+ */
 export function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem(KEY_TOKEN);
+  return null;
 }
 
 export function setSession(
@@ -53,11 +58,10 @@ export function setSession(
   } else {
     localStorage.removeItem(KEY_COMMUNITY);
   }
-  if (token) {
-    localStorage.setItem(KEY_TOKEN, token);
-  } else {
-    localStorage.removeItem(KEY_TOKEN);
-  }
+  // The token itself is deliberately NOT stored (httpOnly cookie from
+  // the login response carries it). Sweep any legacy stored token.
+  void token;
+  localStorage.removeItem(KEY_TOKEN);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("session-updated"));
     window.dispatchEvent(new Event("cart-updated"));
@@ -70,6 +74,10 @@ export function clearSession() {
   localStorage.removeItem(KEY_ROLE);
   localStorage.removeItem(KEY_TOKEN);
   localStorage.removeItem(KEY_COMMUNITY);
+  if (typeof window !== "undefined") {
+    // Clear the httpOnly session cookie server-side too (fire-and-forget).
+    fetch("/api/auth/logout", { method: "POST", keepalive: true }).catch(() => {});
+  }
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("session-updated"));
     window.dispatchEvent(new Event("cart-updated"));

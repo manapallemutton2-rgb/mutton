@@ -19,6 +19,9 @@ export default function LoginPage() {
   const [otherCommunity, setOtherCommunity] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [otpStep, setOtpStep] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpMsg, setOtpMsg] = useState("");
 
   const { data: communities = [] } = useQuery({
     queryKey: ["communities"],
@@ -33,6 +36,28 @@ export default function LoginPage() {
     else if (role === "user") navigate({ to: "/shop", replace: true });
   }, [navigate]);
 
+  const resolvedCommunity = () =>
+    communitySel === "others"
+      ? otherCommunity.trim()
+      : (communities.find((c) => c.id === communitySel)?.name ?? null);
+
+  const resendOtp = async () => {
+    setError("");
+    setLoading(true);
+    try {
+      const session = await customerLogin({
+        data: { name: name.trim(), phone, community_name: resolvedCommunity() },
+      });
+      if (session.otp_required) {
+        setOtpMsg("New OTP sent to your WhatsApp number.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send OTP. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -44,27 +69,46 @@ export default function LoginPage() {
       setError("Enter a valid 10-digit mobile number");
       return;
     }
-    if (!communitySel) {
-      setError("Please select your community");
+    if (!otpStep) {
+      if (!communitySel) {
+        setError("Please select your community");
+        return;
+      }
+      if (communitySel === "others" && !otherCommunity.trim()) {
+        setError("Please type your community name");
+        return;
+      }
+    } else if (!otpCode.trim()) {
+      setError("Please enter the OTP sent to your WhatsApp");
       return;
     }
-    if (communitySel === "others" && !otherCommunity.trim()) {
-      setError("Please type your community name");
-      return;
-    }
-    const communityName =
-      communitySel === "others"
-        ? otherCommunity.trim()
-        : (communities.find((c) => c.id === communitySel)?.name ?? null);
 
     setLoading(true);
     try {
       // The backend signs a token bound to this phone number; it is what
-      // unlocks the order-history endpoint.
+      // unlocks the order-history endpoint. With OTP enabled the first
+      // call only sends the code (otp_required, no token yet).
       const session = await customerLogin({
-        data: { name: name.trim(), phone, community_name: communityName },
+        data: {
+          name: name.trim(),
+          phone,
+          community_name: otpStep ? resolvedCommunity() : resolvedCommunity(),
+          ...(otpStep ? { otp_code: otpCode.trim() } : {}),
+        },
       });
-      setSession(session.name, session.phone, "user", session.token, session.community_name);
+      if (session.otp_required) {
+        setOtpStep(true);
+        setOtpMsg("OTP sent to your WhatsApp number. Enter it to continue.");
+        setLoading(false);
+        return;
+      }
+      setSession(
+        session.name ?? name.trim(),
+        session.phone ?? phone,
+        "user",
+        session.token,
+        session.community_name,
+      );
       window.location.href = "/shop";
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not log in. Please try again.");
@@ -126,12 +170,13 @@ export default function LoginPage() {
 
           <form onSubmit={handleLogin} className="space-y-5">
             <div>
-              <label className="mb-2 block text-base font-medium">Your Name</label>
+              <label htmlFor="login-name" className="mb-2 block text-base font-medium">Your Name</label>
               <div className="flex items-center overflow-hidden rounded-xl border bg-background transition focus-within:ring-2 focus-within:ring-primary">
                 <span className="pl-5">
                   <User className="h-5 w-5 text-muted-foreground" />
                 </span>
                 <input
+                  id="login-name"
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -143,7 +188,7 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-base font-medium">Mobile Number</label>
+              <label htmlFor="login-phone" className="mb-2 block text-base font-medium">Mobile Number</label>
               <div className="flex items-center overflow-hidden rounded-xl border bg-background transition focus-within:ring-2 focus-within:ring-primary">
                 <span className="flex items-center border-r bg-muted px-4 py-4 text-base text-muted-foreground">
                   +91
@@ -152,6 +197,7 @@ export default function LoginPage() {
                   <Phone className="h-5 w-5 text-muted-foreground" />
                 </span>
                 <input
+                  id="login-phone"
                   type="tel"
                   inputMode="numeric"
                   maxLength={10}
@@ -164,12 +210,13 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-base font-medium">Your Community</label>
+              <label htmlFor="login-community" className="mb-2 block text-base font-medium">Your Community</label>
               <div className="flex items-center overflow-hidden rounded-xl border bg-background transition focus-within:ring-2 focus-within:ring-primary">
                 <span className="pl-5">
                   <MapPin className="h-5 w-5 text-muted-foreground" />
                 </span>
                 <select
+                  id="login-community"
                   value={communitySel}
                   onChange={(e) => setCommunitySel(e.target.value)}
                   className="w-full bg-transparent px-3 py-4 text-base outline-none"
@@ -186,6 +233,7 @@ export default function LoginPage() {
               {communitySel === "others" && (
                 <input
                   type="text"
+                  aria-label="Your community name"
                   value={otherCommunity}
                   onChange={(e) => setOtherCommunity(e.target.value)}
                   placeholder="Type your community name"
@@ -193,6 +241,39 @@ export default function LoginPage() {
                 />
               )}
             </div>
+
+            {otpStep && (
+              <div className="rounded-xl border bg-background px-5 py-4">
+                <label htmlFor="login-otp" className="mb-2 block text-base font-medium">
+                  OTP sent to your WhatsApp
+                </label>
+                <input
+                  id="login-otp"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+                  placeholder="6-digit OTP"
+                  className="w-full rounded-xl border bg-transparent px-4 py-4 text-base outline-none focus:ring-2 focus:ring-primary"
+                  autoFocus
+                />
+                {otpMsg && <p className="mt-2 text-sm text-muted-foreground">{otpMsg}</p>}
+                <div className="mt-3 flex gap-4 text-sm font-semibold">
+                  <button type="button" onClick={resendOtp} disabled={loading} className="text-primary hover:underline disabled:opacity-60">
+                    Resend OTP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setOtpStep(false); setOtpCode(""); setOtpMsg(""); setError(""); }}
+                    className="text-primary hover:underline"
+                  >
+                    Change number
+                  </button>
+                </div>
+              </div>
+            )}
 
             {error && (
               <div className="rounded-xl bg-destructive/10 px-5 py-4 text-base text-destructive">
@@ -211,7 +292,7 @@ export default function LoginPage() {
                 </>
               ) : (
                 <>
-                  Start Shopping
+                  {otpStep ? "Verify OTP" : "Start Shopping"}
                   <ArrowRight className="h-5 w-5" />
                 </>
               )}

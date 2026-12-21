@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { lockScroll, unlockScroll } from "@/lib/scroll-lock";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronLeft, ChevronRight, Minus, Plus, X } from "lucide-react";
 import { addToCart, getCart } from "@/lib/cart";
@@ -90,10 +91,10 @@ export function ProductDetail({
       if (e.key === "Escape" && !lightboxOpen) onClose();
     };
     window.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
+    lockScroll();
     return () => {
       window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
+      unlockScroll();
     };
   }, [lightboxOpen, onClose]);
 

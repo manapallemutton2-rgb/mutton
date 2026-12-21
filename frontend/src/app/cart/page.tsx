@@ -13,6 +13,7 @@ import {
   removeFromCart,
   unitToKg,
   updateQty,
+  stockQty,
 } from "@/lib/cart";
 import { calculatePriceBreakdown } from "@/lib/pricing";
 import { getPhone } from "@/lib/session";
@@ -35,24 +36,30 @@ export default function CartPage() {
   usePageTitle("Cart - Manapalle Products");
   const [items, setItems] = useState<CartItem[]>([]);
 
-  const { data: settings = {} } = useSettings();
+  const { data: settings = {}, isLoading: settingsLoading } = useSettings();
 
-  const ordersOpen = settings.orders_open !== "false";
+  // Fail closed while settings load: never promise ordering on a guess.
+  const ordersOpen = !settingsLoading && settings.orders_open !== "false";
 
   const productIds = Array.from(new Set(items.map((i) => i.product_id)));
-  const { data: productImages = {} } = useQuery<Record<string, string>>({
+  const { data: productMeta = { images: {} as Record<string, string>, stock: {} as Record<string, { stock: number | null; unit: string }> } } =
+    useQuery<{ images: Record<string, string>; stock: Record<string, { stock: number | null; unit: string }> }>({
     queryKey: ["cart-images", productIds],
     queryFn: async () => {
-      if (productIds.length === 0) return {};
+      if (productIds.length === 0) return { images: {}, stock: {} };
       try {
         const products = await getProducts();
-        const map: Record<string, string> = {};
+        const images: Record<string, string> = {};
+        const stock: Record<string, { stock: number | null; unit: string }> = {};
         products.forEach((p) => {
-          if (p.image_url && productIds.includes(p.id)) map[p.id] = p.image_url;
+          if (productIds.includes(p.id)) {
+            if (p.image_url) images[p.id] = p.image_url;
+            stock[p.id] = { stock: p.stock ?? null, unit: p.unit };
+          }
         });
-        return map;
+        return { images, stock };
       } catch {
-        return {};
+        return { images: {}, stock: {} };
       }
     },
     enabled: productIds.length > 0,
@@ -118,7 +125,7 @@ export default function CartPage() {
                 const totalKg = nameItems.reduce((s, i) => s + unitToKg(i.unit, i.quantity), 0);
                 const groupTotal = nameItems.reduce((s, i) => s + i.price * i.quantity, 0);
                 const showKg = nameItems.some((i) => unitToKg(i.unit, i.quantity) !== i.quantity);
-                const image = productImages[nameItems[0].product_id];
+                const image = productMeta.images[nameItems[0].product_id];
                 return (
                   <div key={name} className="rounded-2xl border bg-card p-3 sm:p-5">
                     <div className="mb-3 flex items-center gap-3 border-b pb-3">
@@ -146,6 +153,11 @@ export default function CartPage() {
                     {nameItems.map((item) => {
                       const key = item.product_id + "|" + item.unit;
                       const itemKg = unitToKg(item.unit, item.quantity);
+                      const meta = productMeta.stock[item.product_id];
+                      const inStockUnits = items
+                        .filter((i) => i.product_id === item.product_id)
+                        .reduce((sum, i) => sum + stockQty(meta?.unit ?? "kg", i.unit, i.quantity), 0);
+                      const atStockCap = meta?.stock != null && inStockUnits >= Number(meta.stock);
                       return (
                         <div
                           key={key}
@@ -155,6 +167,11 @@ export default function CartPage() {
                             <p className="text-xs text-muted-foreground sm:text-sm">
                               {item.unit} · INR {item.price}/{item.unit}
                             </p>
+                            {atStockCap && (
+                              <p className="text-[11px] font-semibold text-destructive">
+                                Max available stock reached
+                              </p>
+                            )}
                           </div>
                           <div className="ml-auto flex items-center gap-2 sm:gap-3">
                             <div className="flex items-center gap-1 rounded-lg border bg-background p-0.5 sm:gap-1.5 sm:p-1">
@@ -174,6 +191,7 @@ export default function CartPage() {
                                 onClick={() =>
                                   updateQty(item.product_id, item.unit, item.quantity + 1)
                                 }
+                                disabled={atStockCap}
                                 aria-label="Increase quantity"
                                 className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground sm:h-8 sm:w-8"
                               >

@@ -229,10 +229,13 @@ def main() -> int:
             },
         )
         check("buyer login issues token", res.status_code == 200, res.text[:120])
+        buyer_token = res.json().get("token", "") if res.status_code == 200 else ""
+        buyer_headers = {"Authorization": f"Bearer {buyer_token}"}
         res = client.post(
             "/api/auth/login", json={"name": "Smoke200 Nonbuyer", "phone": "9000000001"}
         )
         check("non-buyer login issues token", res.status_code == 200, res.text[:120])
+        nonbuyer_token = res.json().get("token", "") if res.status_code == 200 else ""
         recorded = asyncio.run(
             _q(
                 "SELECT name, community_name FROM customer_logins "
@@ -274,6 +277,7 @@ def main() -> int:
                     }
                 ],
             },
+            headers=buyer_headers,
         )
         body = res.json() if res.headers.get("content-type", "").startswith("application/json") else {}
         check(
@@ -373,6 +377,7 @@ def main() -> int:
                     }
                 ],
             },
+            headers=buyer_headers,
         )
         check(
             "COD below threshold rejected by server",
@@ -443,6 +448,7 @@ def main() -> int:
                     }
                 ],
             },
+            headers=buyer_headers,
         )
         wg_number = res.json().get("orderNumber", "") if res.status_code == 200 else ""
         wg_total = (
@@ -506,6 +512,92 @@ def main() -> int:
             and int(nonbuyer_count) == 0
             and int(cust.get("total_orders") or 0) >= 1,
             f"{res.status_code} buyer={buyer} nonbuyer={nonbuyer} total_orders={cust.get('total_orders')}",
+        )
+
+        # ------------------------------------------- auth binding + idempotency
+        try:
+            import httpx as _httpx3
+
+            client.cookies = _httpx3.Cookies()
+        except Exception:
+            pass
+        res = client.post("/api/whatsapp/send", json={"order_number": wg_number or "MM001"})
+        check(
+            "whatsapp send without token -> 401 (real DB)",
+            res.status_code == 401,
+            f"{res.status_code} {res.text[:120]}",
+        )
+        res = client.post(
+            "/api/whatsapp/send",
+            json={"order_number": wg_number},
+            headers={"Authorization": f"Bearer {nonbuyer_token}"},
+        )
+        check(
+            "whatsapp send for someone else's order -> 403",
+            res.status_code == 403,
+            f"{res.status_code} {res.text[:120]}",
+        )
+        res = client.get("/api/auth/me", headers=buyer_headers)
+        me = res.json() if res.status_code == 200 else {}
+        check(
+            "/auth/me identifies buyer phone",
+            res.status_code == 200 and me.get("kind") == "customer" and me.get("phone") == "9812345670",
+            f"{res.status_code} {me}",
+        )
+
+        # Idempotent COD replay: same key -> same order, stock untouched.
+        idem_payload = {
+            "order": {
+                "phone": "9812345670",
+                "customer_name": "Smoke Buyer",
+                "flat_no": "101",
+                "alt_phone": None,
+                "email": None,
+                "packing_note": None,
+                "community_id": ids["community_id"],
+                "block_id": ids["block_id"],
+                "community_name": "Smoke Valley",
+                "block_name": "Tower 1",
+                "total": 1020,
+            },
+            "items": [
+                {
+                    "product_id": product_id,
+                    "product_name": "Smoke Mutton",
+                    "unit": "500g",
+                    "price": 1,
+                    "quantity": 4,
+                }
+            ],
+            "idempotency_key": "smoke-idem-key-1",
+        }
+        res1 = client.post("/api/orders/place", json=idem_payload, headers=buyer_headers)
+        first_number = res1.json().get("orderNumber", "") if res1.status_code == 200 else ""
+        stock_after_first = asyncio.run(
+            _scalar("SELECT stock FROM products WHERE id = $1::uuid", product_id)
+        )
+        res2 = client.post("/api/orders/place", json=idem_payload, headers=buyer_headers)
+        second_number = res2.json().get("orderNumber", "") if res2.status_code == 200 else ""
+        stock_after_second = asyncio.run(
+            _scalar("SELECT stock FROM products WHERE id = $1::uuid", product_id)
+        )
+        check(
+            "COD idempotency replay returns same order, stock deducted once",
+            res1.status_code == 200
+            and res2.status_code == 200
+            and bool(first_number)
+            and first_number == second_number
+            and stock_after_first is not None
+            and stock_after_second is not None
+            and float(stock_after_first) == float(stock_after_second),
+            f"{res1.status_code}/{res2.status_code} {first_number} {second_number} stock={stock_after_first}->{stock_after_second}",
+        )
+
+        rl_count = asyncio.run(_scalar("SELECT COUNT(*) FROM rate_limits"))
+        check(
+            "rate_limits table records hits (DB-backed throttling)",
+            rl_count is not None and int(rl_count) >= 1,
+            f"count={rl_count}",
         )
 
     passed = sum(1 for ok, _, _ in results if ok)

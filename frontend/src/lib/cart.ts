@@ -24,6 +24,20 @@ export function unitToKg(unit: string, quantity: number): number {
   return quantity;
 }
 
+/** Quantity of a cart line expressed in the product's stock unit. */
+export function stockQty(
+  productUnit: string,
+  lineUnit: string,
+  quantity: number,
+): number {
+  if (productUnit === "kg") return unitToKg(lineUnit, quantity);
+  return quantity;
+}
+
+// Cards re-read the cart on every render; cache the parse keyed by the
+// raw storage string so unchanged carts cost one string compare.
+let cartCache: { key: string; raw: string; items: CartItem[] } | null = null;
+
 export function getCart(): CartItem[] {
   if (typeof window === "undefined") return [];
   // Clean up legacy shared cart key if present
@@ -33,8 +47,14 @@ export function getCart(): CartItem[] {
   const phone = getPhone();
   if (!phone) return [];
   const key = `${BASE_KEY}_${phone.trim()}`;
+  const raw = localStorage.getItem(key) || "[]";
+  if (cartCache && cartCache.key === key && cartCache.raw === raw) {
+    return cartCache.items;
+  }
   try {
-    return JSON.parse(localStorage.getItem(key) || "[]");
+    const items = JSON.parse(raw) as CartItem[];
+    cartCache = { key, raw, items };
+    return items;
   } catch {
     return [];
   }

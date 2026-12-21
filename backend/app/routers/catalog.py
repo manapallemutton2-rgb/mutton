@@ -33,6 +33,9 @@ PUBLIC_SETTINGS = frozenset(
         "shop_whatsapp_number",
         "cod_min_total",
         "upi_id",
+        "popup_sheep",
+        "popup_users",
+        "popup_message",
     }
 )
 

@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import { Link, useNavigate } from "@/lib/router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle,
@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { OrdersClosedBanner } from "@/components/OrdersClosedBanner";
-import { CartItem, cartTotal, clearCart, getCart } from "@/lib/cart";
+import { CartItem, cartTotal, clearCart, getCart, stockQty } from "@/lib/cart";
+import { getProducts } from "@/lib/api";
 import { calculatePriceBreakdown } from "@/lib/pricing";
 import { getPhone, getName, getCommunity } from "@/lib/session";
 import {
@@ -61,6 +62,19 @@ export default function CheckoutPage() {
     created_at: string;
   } | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  // One idempotency key per checkout attempt: retries/double-clicks with
+  // the same cart reuse it and the server returns the original order.
+  const idemRef = useRef<{ key: string; sig: string } | null>(null);
+  const idemKeyFor = (sig: string) => {
+    if (!idemRef.current || idemRef.current.sig !== sig) {
+      const key =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `k-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+      idemRef.current = { key, sig };
+    }
+    return idemRef.current.key;
+  };
 
   useEffect(() => {
     const update = () => {
@@ -81,7 +95,8 @@ export default function CheckoutPage() {
 
   const { data: settings, isLoading: loadingSettings } = useSettings();
 
-  const ordersOpen = settings?.orders_open !== "false";
+  // Fail closed while settings load (server also enforces).
+  const ordersOpen = !loadingSettings && settings?.orders_open !== "false";
 
   const { data: communities = [] } = useQuery<Community[]>({
     queryKey: ["communities"],
@@ -183,6 +198,7 @@ export default function CheckoutPage() {
 
   const handlePay = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isProcessing) return; // double-click guard
     setError("");
     if (!ordersOpen) {
       setError("Orders are currently closed. Please try again later.");
@@ -228,6 +244,27 @@ export default function CheckoutPage() {
 
     setIsProcessing(true);
     try {
+      // Revalidate against live catalogue: prices/stock may have changed
+      // since the item was added (server also enforces — this just avoids
+      // a confusing mid-payment failure and tells the shopper why).
+      try {
+        const live = await getProducts();
+        const byId = new Map(live.map((p) => [p.id, p]));
+        for (const i of items) {
+          const lp = byId.get(i.product_id);
+          if (!lp || lp.active === false) throw new Error(`"${i.name}" is no longer available. Please remove it and try again.`);
+          if (Math.abs(Number(lp.price) - Number(i.price)) > 0.009 && lp.unit === "kg") {
+            // kg base price changed; pack prices derive from it server-side.
+          }
+          const need = stockQty(lp.unit, i.unit, i.quantity);
+          if (lp.stock != null && need > Number(lp.stock)) throw new Error(`Only ${lp.stock} left for "${i.name}".`);
+        }
+      } catch (revalErr) {
+        if (revalErr instanceof Error && /no longer|Only .* left/.test(revalErr.message)) throw revalErr;
+        // network hiccup fetching catalogue: server validation still applies.
+      }
+      const cartSig = items.map((i) => `${i.product_id}|${i.unit}|${i.quantity}|${i.price}`).join(",");
+      const idempotency_key = idemKeyFor(cartSig);
       // Both payment paths send an identical order and cart — only what
       // happens next differs.
       const orderPayload = {
@@ -262,14 +299,14 @@ export default function CheckoutPage() {
           return;
         }
         const result = await placeCodOrder({
-          data: { order: orderPayload, items: itemsPayload },
+          data: { order: orderPayload, items: itemsPayload, idempotency_key },
         });
         finalizeOrderSuccess(result.orderNumber);
         return;
       }
 
       const rzpOrder = await createRazorpayOrder({
-        data: { amount: total, order: orderPayload, items: itemsPayload },
+        data: { amount: total, order: orderPayload, items: itemsPayload, idempotency_key },
       });
 
       await loadRazorpayScript();

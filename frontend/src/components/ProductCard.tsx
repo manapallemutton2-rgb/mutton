@@ -137,6 +137,15 @@ export function ProductCard({
 
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-label={`View details for ${p.name}`}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          setDetailOpen(true);
+        }
+      }}
       onClick={() => {
         if (swipedRef.current) {
           swipedRef.current = false;

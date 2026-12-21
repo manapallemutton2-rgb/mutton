@@ -169,9 +169,10 @@ export default function CategoryPage() {
     }
   }, [navigate]);
 
-  const { data: settings = {} } = useSettings();
+  const { data: settings = {}, isLoading: loadingSettings } = useSettings();
 
-  const ordersOpen = settings.orders_open !== "false";
+  // Fail closed while settings load.
+  const ordersOpen = !loadingSettings && settings.orders_open !== "false";
 
   // Re-render counts whenever the cart changes.
   useEffect(() => {

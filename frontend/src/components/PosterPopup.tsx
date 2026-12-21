@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { X, ChevronLeft, ChevronRight } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { getSettings } from "@/lib/api";
+import { lockScroll, unlockScroll } from "@/lib/scroll-lock";
 
 export function PosterPopup() {
   const [open, setOpen] = useState(true);
@@ -49,8 +50,7 @@ export function PosterPopup() {
   // Lock body scroll ONLY while visible; always restore.
   useEffect(() => {
     if (!shouldShow) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    lockScroll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
       if (e.key === "ArrowRight") go(1);
@@ -58,18 +58,10 @@ export function PosterPopup() {
     };
     window.addEventListener("keydown", onKey);
     return () => {
-      // Restore scrolling; never re-apply a possibly-"hidden" previous value.
-      document.body.style.overflow = prev === "hidden" ? "" : prev;
+      unlockScroll();
       window.removeEventListener("keydown", onKey);
     };
   }, [shouldShow, close, go]);
-
-  // Safety net: never leave the page scroll-locked on unmount.
-  useEffect(() => {
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, []);
 
   if (!shouldShow) return null;
 

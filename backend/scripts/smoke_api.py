@@ -372,6 +372,48 @@ def main() -> int:
             f"{res.status_code} {res.text[:80]}",
         )
 
+        # Auth binding (post-audit): order number alone must never be
+        # enough for paid sends or order placement.
+        try:
+            import httpx as _httpx2
+
+            client.cookies = _httpx2.Cookies()
+        except Exception:
+            pass
+        res = client.post("/api/whatsapp/send", json={"order_number": "MM001"})
+        check(
+            "whatsapp send without a token -> 401",
+            res.status_code == 401,
+            f"{res.status_code} {res.text[:80]}",
+        )
+        res = client.post("/api/orders/place", json={"order": {}, "items": []})
+        check(
+            "COD place without a token -> 401",
+            res.status_code == 401,
+            f"{res.status_code} {res.text[:80]}",
+        )
+        res = client.post("/api/payments/create-order", json={"order": {}, "items": []})
+        check(
+            "razorpay create without a token -> 401",
+            res.status_code == 401,
+            f"{res.status_code} {res.text[:80]}",
+        )
+        res = client.get("/api/auth/me")
+        check(
+            "/auth/me without a token -> 401",
+            res.status_code == 401,
+            f"{res.status_code} {res.text[:80]}",
+        )
+        res = client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {customer_token}"}
+        )
+        me = res.json() if res.status_code == 200 else {}
+        check(
+            "/auth/me with customer token identifies the phone",
+            res.status_code == 200 and me.get("kind") == "customer" and me.get("phone") == "9876543210",
+            f"{res.status_code} {me}",
+        )
+
         # Settings used to be dumped wholesale to anonymous clients.
         res = client.get("/api/settings")
         keys = set(res.json()) if res.status_code == 200 else set()
