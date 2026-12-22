@@ -21,6 +21,7 @@ import {
   Package,
   Search,
   Loader2,
+  Truck,
   X,
 } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
@@ -1994,6 +1995,9 @@ function OrdersTab() {
               <div className="text-sm text-muted-foreground">
                 {o.community_name} / {o.block_name}
               </div>
+              {o.delivery_slot && (
+                <div className="text-sm text-muted-foreground">Delivery: {o.delivery_slot}</div>
+              )}
               {o.alt_phone && (
                 <div className="text-sm text-muted-foreground">Alt: {o.alt_phone}</div>
               )}
@@ -2028,6 +2032,7 @@ function OrdersTab() {
                 <th className="p-3">Alt Phone</th>
                 <th className="p-3">Community</th>
                 <th className="p-3">Block</th>
+                <th className="p-3">Delivery</th>
                 <th className="p-3 text-right">Total</th>
                 <th className="p-3"></th>
               </tr>
@@ -2046,6 +2051,7 @@ function OrdersTab() {
                   <td className="p-3">{o.alt_phone || "-"}</td>
                   <td className="p-3">{o.community_name}</td>
                   <td className="p-3">{o.block_name}</td>
+                  <td className="p-3">{o.delivery_slot || "-"}</td>
                   <td className="p-3 text-right font-semibold">
                     INR {Math.round(Number(o.total))}
                   </td>
@@ -4855,6 +4861,13 @@ function SettingsTab() {
   const [posterSaved, setPosterSaved] = useState(false);
   const [upiId, setUpiId] = useState("");
   const [upiSaved, setUpiSaved] = useState(false);
+  const [deliveryCutoff, setDeliveryCutoff] = useState("13:00");
+  const [morningStart, setMorningStart] = useState("06:00");
+  const [morningEnd, setMorningEnd] = useState("10:00");
+  const [eveningStart, setEveningStart] = useState("17:30");
+  const [eveningEnd, setEveningEnd] = useState("19:30");
+  const [deliverySaved, setDeliverySaved] = useState(false);
+  const [deliveryError, setDeliveryError] = useState("");
   const { data: settings = {}, isLoading, error: settingsError, refetch: refetchSettings } = useSettings();
   const isMaintenance = settings.maintenance_mode === "true";
   const ordersOpen = settings.orders_open !== "false";
@@ -4871,6 +4884,11 @@ function SettingsTab() {
       setPosters([]);
     }
     setUpiId(settings.upi_id || "");
+    setDeliveryCutoff(settings.delivery_cutoff || "13:00");
+    setMorningStart(settings.delivery_morning_start || "06:00");
+    setMorningEnd(settings.delivery_morning_end || "10:00");
+    setEveningStart(settings.delivery_evening_start || "17:30");
+    setEveningEnd(settings.delivery_evening_end || "19:30");
   }, [
     settings.maintenance_message,
     settings.popup_sheep,
@@ -4878,6 +4896,11 @@ function SettingsTab() {
     settings.popup_message,
     settings.popup_posters,
     settings.upi_id,
+    settings.delivery_cutoff,
+    settings.delivery_morning_start,
+    settings.delivery_morning_end,
+    settings.delivery_evening_start,
+    settings.delivery_evening_end,
   ]);
 
   const toggleMaintenance = async () => {
@@ -4898,6 +4921,35 @@ function SettingsTab() {
     const newValue = walletEnabled ? "false" : "true";
     await adminUpdateSettings({ data: { key: "wallet_enabled", value: newValue } });
     queryClient.invalidateQueries({ queryKey: ["settings"] });
+  };
+
+  const saveDeliverySlots = async () => {
+    setDeliveryError("");
+    const entries: Array<[string, string]> = [
+      ["delivery_cutoff", deliveryCutoff],
+      ["delivery_morning_start", morningStart],
+      ["delivery_morning_end", morningEnd],
+      ["delivery_evening_start", eveningStart],
+      ["delivery_evening_end", eveningEnd],
+    ];
+    for (const [key, value] of entries) {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+        setDeliveryError(`Invalid time "${value}". Use 24-hour HH:MM, e.g. 17:30.`);
+        return;
+      }
+    }
+    try {
+      for (const [key, value] of entries) {
+        await adminUpdateSettings({ data: { key, value } });
+      }
+      queryClient.invalidateQueries({ queryKey: ["settings"] });
+      setDeliverySaved(true);
+      setTimeout(() => setDeliverySaved(false), 2000);
+    } catch (err) {
+      setDeliveryError(
+        "Failed to save delivery timings: " + (err instanceof Error ? err.message : "Unknown error"),
+      );
+    }
   };
 
   const saveUpiId = async () => {
@@ -5065,6 +5117,79 @@ function SettingsTab() {
             />
           </button>
         </div>
+      </div>
+
+      {/* Delivery Slots (auto-assigned by order time, IST) */}
+      <div className="rounded-xl border bg-card p-4 sm:p-6">
+        <h3 className="mb-1 flex items-center gap-2 text-lg font-semibold sm:text-xl">
+          <Truck className="h-5 w-5 text-green-600 sm:h-6 sm:w-6" />
+          Delivery Slots
+        </h3>
+        <p className="mb-4 text-sm text-muted-foreground sm:text-base">
+          Orders before the cutoff get the evening slot the same day; orders
+          at/after the cutoff get the morning slot next day. The assigned
+          slot is shown at checkout, on the order, and in WhatsApp. Times are
+          IST (24-hour).
+        </p>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1.5 block text-sm font-medium">Cutoff time</label>
+            <input
+              type="time"
+              value={deliveryCutoff}
+              onChange={(e) => setDeliveryCutoff(e.target.value)}
+              className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+            />
+            <p className="mt-1 text-xs text-muted-foreground">Default 13:00 (1 PM)</p>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium">Morning from</label>
+            <input
+              type="time"
+              value={morningStart}
+              onChange={(e) => setMorningStart(e.target.value)}
+              className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium">Morning till</label>
+            <input
+              type="time"
+              value={morningEnd}
+              onChange={(e) => setMorningEnd(e.target.value)}
+              className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium">Evening from</label>
+            <input
+              type="time"
+              value={eveningStart}
+              onChange={(e) => setEveningStart(e.target.value)}
+              className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium">Evening till</label>
+            <input
+              type="time"
+              value={eveningEnd}
+              onChange={(e) => setEveningEnd(e.target.value)}
+              className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+            />
+          </div>
+        </div>
+        {deliveryError && (
+          <p className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {deliveryError}
+          </p>
+        )}
+        <button
+          onClick={saveDeliverySlots}
+          className="mt-4 rounded-xl bg-primary px-6 py-3 text-base font-medium text-primary-foreground hover:opacity-90"
+        >
+          {deliverySaved ? "Saved!" : "Save Delivery Timings"}
+        </button>
       </div>
 
       {/* Login Popup Message */}

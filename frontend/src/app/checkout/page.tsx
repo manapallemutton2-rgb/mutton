@@ -17,6 +17,7 @@ import { CartItem, cartTotal, clearCart, getCart, stockQty } from "@/lib/cart";
 import { SIZE_OPTIONS } from "@/lib/product-sizes";
 import { getProducts } from "@/lib/api";
 import { calculatePriceBreakdown } from "@/lib/pricing";
+import { computeDeliverySlotLabel } from "@/lib/delivery-slot";
 import { getPhone, getName, getCommunity } from "@/lib/session";
 import {
   createRazorpayOrder,
@@ -753,6 +754,15 @@ export default function CheckoutPage() {
                 <div className="mt-2 flex justify-between text-lg font-bold sm:mt-3 sm:text-xl">
                   <span>Total</span>
                   <span className="text-primary">INR {Math.round(total)}</span>
+                </div>
+                <div className="mt-3 flex items-start gap-2 rounded-xl bg-muted/60 px-3 py-2.5 text-sm">
+                  <Truck className="mt-0.5 h-4 w-4 shrink-0 text-green-700" />
+                  <span>
+                    <span className="font-semibold">Delivery: {computeDeliverySlotLabel(settings ?? {})}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      Auto-assigned from your order time (IST).
+                    </span>
+                  </span>
                 </div>
               </div>
 

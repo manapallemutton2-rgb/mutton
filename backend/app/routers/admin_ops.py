@@ -638,6 +638,16 @@ async def update_settings(payload: dict) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9_.:-]+", key):
         raise RuntimeError("Invalid settings key")
     value = str(payload.get("value") or "")[:2000]
+    # Delivery-slot times must be HH:MM; a malformed edit here would break
+    # slot assignment for every new order.
+    if key in (
+        "delivery_cutoff",
+        "delivery_morning_start",
+        "delivery_morning_end",
+        "delivery_evening_start",
+        "delivery_evening_end",
+    ) and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value.strip()):
+        raise RuntimeError("Invalid time format. Use HH:MM (24-hour), e.g. 17:30")
     await _run(
         db.execute(
             """
@@ -1002,7 +1012,7 @@ async def admin_list_orders(limit: int = DEFAULT_ORDER_LIMIT) -> list[dict]:
         SELECT id, order_number, phone, customer_name, flat_no, alt_phone, email,
                packing_note, community_id, block_id, community_name, block_name,
                total, status, payment_status, payment_method, fulfillment_status,
-               razorpay_order_id, razorpay_payment_id,
+               razorpay_order_id, razorpay_payment_id, delivery_slot,
                created_at
           FROM orders
          ORDER BY created_at DESC, id DESC

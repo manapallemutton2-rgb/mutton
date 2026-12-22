@@ -49,6 +49,7 @@ export type Order = {
   email: string | null;
   fulfillment_status: string;
   created_at: string;
+  delivery_slot?: string | null;
 };
 export type OrderItem = {
   id: string;

@@ -34,6 +34,7 @@ from .. import db, ratelimit
 from ..auth import require_customer
 from ..ratelimit import client_key
 from ..services.common import UNIT_TO_KG, clean_phone, convert_quantity, fetch_units
+from ..services.delivery import slot_label_for_now
 from ..services.pricing import calculate_price_breakdown, js_round
 from ..services.wallet import TXN_ORDER_PAYMENT, apply_txn, get_balance, lock_balance, to_money, wallet_enabled
 from .auth import normalize_phone
@@ -323,6 +324,7 @@ async def place_order(
         )
 
     wallet_total = to_money(breakdown["total"])
+    delivery_slot = await slot_label_for_now()
     if is_wallet:
         if not await wallet_enabled():
             raise RuntimeError("Wallet payment is currently unavailable. Please pay online or choose Cash on Delivery.")
@@ -358,10 +360,10 @@ async def place_order(
                   phone, customer_name, flat_no, alt_phone, packing_note, email,
                   community_id, block_id, community_name, block_name,
                   total, status, payment_status, payment_method, fulfillment_status,
-                  idempotency_key, wallet_paid
+                  idempotency_key, wallet_paid, delivery_slot
                 )
                 VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, $8::uuid, $9, $10, $11,
-                        'pending', $12, $13, 'placed', $14, $15)
+                        'pending', $12, $13, 'placed', $14, $15, $16)
                 RETURNING id, order_number
                 """,
                 _clean_phone(order.get("phone")),
@@ -379,6 +381,7 @@ async def place_order(
                 "wallet" if is_wallet else "cod",
                 idem_key,
                 wallet_total if is_wallet else 0,
+                delivery_slot,
             )
             if row is None:
                 raise RuntimeError("Failed to create order")

@@ -98,6 +98,10 @@ def build_message(order: dict[str, Any], items: list[dict[str, Any]]) -> str:
         f"Subtotal: Rs.{subtotal}",
         f"Platform fee (2%): Rs.{_round(subtotal * 0.02)}",
         f"Total: Rs.{_round(_amount(order.get('total')))} (Free delivery)",
+    ]
+    if order.get("delivery_slot"):
+        parts.append(f"Delivery: {order['delivery_slot']}")
+    parts += [
         "",
         "We will deliver soon. Need help? Call 9030 90 1233.",
         "Thank you! Visit again!",
@@ -109,7 +113,7 @@ async def _load_order(order_number: str) -> tuple[dict[str, Any], list[dict[str,
     order = await db.fetchrow(
         """
         SELECT order_number, phone, customer_name, flat_no, packing_note,
-               community_name, block_name, total
+               community_name, block_name, total, delivery_slot
           FROM orders
          WHERE order_number = $1
         """,

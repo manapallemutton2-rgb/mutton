@@ -34,6 +34,7 @@ from .. import db
 from ..clients import get_http_client
 from ..config import razorpay_credentials
 from ..services.common import clean_phone, convert_quantity, deduct_order_stock, wait_for_paid_order
+from ..services.delivery import slot_label_for_now
 from ..services.pricing import calculate_price_breakdown, js_round
 from ..services.wallet import credit_topup
 
@@ -265,6 +266,8 @@ async def create_order_from_pending(
     items = db.from_jsonb(pending.get("items"))
     items = items if isinstance(items, list) else []
 
+    delivery_slot = await slot_label_for_now()
+
     async with db.transaction() as conn:
         # Atomic claim: only one of {webhook, browser} may create the order.
         # Lives in the same transaction as the inserts, so a crash can never
@@ -290,10 +293,11 @@ async def create_order_from_pending(
               phone, customer_name, flat_no, alt_phone, packing_note, email,
               community_id, block_id, community_name, block_name,
               total, status, payment_status, payment_method,
-              razorpay_order_id, razorpay_payment_id, razorpay_signature
+              razorpay_order_id, razorpay_payment_id, razorpay_signature,
+              delivery_slot
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, $8::uuid, $9, $10, $11,
-                    'paid', 'paid', 'razorpay', $12, $13, $14)
+                    'paid', 'paid', 'razorpay', $12, $13, $14, $15)
             RETURNING id, order_number
             """,
             pending.get("phone"),
@@ -310,6 +314,7 @@ async def create_order_from_pending(
             pending.get("razorpay_order_id"),
             payment_id,
             signature,
+            delivery_slot,
         )
         if order is None:
             raise RuntimeError("Failed to create order")

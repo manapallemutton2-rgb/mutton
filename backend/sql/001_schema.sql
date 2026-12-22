@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS orders (
   fulfillment_status TEXT NOT NULL DEFAULT 'placed',
   idempotency_key TEXT,
   wallet_paid NUMERIC NOT NULL DEFAULT 0,
+  delivery_slot TEXT,
   razorpay_order_id TEXT,
   razorpay_payment_id TEXT,
   razorpay_signature TEXT,
@@ -430,6 +431,11 @@ INSERT INTO settings (key, value) VALUES
   ('orders_open', 'true'),
   ('cod_min_total', '1000'),
   ('wallet_enabled', 'false'),
+  ('delivery_cutoff', '13:00'),
+  ('delivery_morning_start', '06:00'),
+  ('delivery_morning_end', '10:00'),
+  ('delivery_evening_start', '17:30'),
+  ('delivery_evening_end', '19:30'),
   ('upi_id', '')
 ON CONFLICT (key) DO NOTHING;
 

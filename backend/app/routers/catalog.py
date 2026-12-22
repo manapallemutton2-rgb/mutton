@@ -37,6 +37,11 @@ PUBLIC_SETTINGS = frozenset(
         "popup_users",
         "popup_message",
         "wallet_enabled",
+        "delivery_cutoff",
+        "delivery_morning_start",
+        "delivery_morning_end",
+        "delivery_evening_start",
+        "delivery_evening_end",
     }
 )
 
