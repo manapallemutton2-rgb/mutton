@@ -25,6 +25,10 @@ import {
   sendOrderWhatsApp,
   getCommunities,
   getBlocks,
+  walletBalance,
+  walletOtpSend,
+  walletTopupCreate,
+  walletTopupVerify,
 } from "@/lib/api";
 import { useSettings } from "@/lib/use-settings";
 import { usePageTitle } from "@/lib/use-page-title";
@@ -46,7 +50,14 @@ export default function CheckoutPage() {
   // Nothing is pre-selected: the customer has to consciously choose between
   // paying now and paying the delivery person, so an order can never be
   // placed under a method they did not pick.
-  const [payMethod, setPayMethod] = useState<"online" | "cod" | null>(null);
+  const [payMethod, setPayMethod] = useState<"online" | "cod" | "wallet" | null>(null);
+  const [walletBalanceValue, setWalletBalanceValue] = useState<number | null>(null);
+  const [walletOtpCode, setWalletOtpCode] = useState("");
+  const [walletOtpSent, setWalletOtpSent] = useState(false);
+  const [walletOtpSending, setWalletOtpSending] = useState(false);
+  const [topupAmount, setTopupAmount] = useState("500");
+  const [topupBusy, setTopupBusy] = useState(false);
+  const [walletMsg, setWalletMsg] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState<string | null>(null);
   const [doneOrder, setDoneOrder] = useState<{
@@ -93,6 +104,27 @@ export default function CheckoutPage() {
       window.removeEventListener("session-updated", update);
     };
   }, [navigate]);
+
+  // Wallet balance for the logged-in number (refreshed on login changes).
+  useEffect(() => {
+    let cancelled = false;
+    const fetchWallet = async () => {
+      if (!getPhone()) return;
+      try {
+        const { balance } = await walletBalance();
+        if (!cancelled) setWalletBalanceValue(balance);
+      } catch {
+        if (!cancelled) setWalletBalanceValue(0);
+      }
+    };
+    void fetchWallet();
+    const handler = () => void fetchWallet();
+    window.addEventListener("session-updated", handler);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("session-updated", handler);
+    };
+  }, []);
 
   const { data: settings, isLoading: loadingSettings } = useSettings();
 
@@ -198,6 +230,102 @@ export default function CheckoutPage() {
       script.onerror = () => reject(new Error("Failed to load Razorpay checkout"));
       document.body.appendChild(script);
     });
+  };
+
+  // Opens Razorpay checkout for a server-created order and resolves with
+  // the payment response (shared by order payment and wallet top-up).
+  const openRazorpayCheckout = async (
+    rzpOrder: { orderId: string; amount: number; currency: string; keyId: string },
+    description: string,
+  ) => {
+    await loadRazorpayScript();
+    const phone = getPhone() || "";
+    return new Promise<{
+      razorpay_order_id: string;
+      razorpay_payment_id: string;
+      razorpay_signature: string;
+    }>((resolve, reject) => {
+      const options = {
+        key: rzpOrder.keyId,
+        amount: rzpOrder.amount,
+        currency: rzpOrder.currency,
+        checkout_config_id: "config_U8Sx5GgMunQ348",
+        name: "Manapalle Products",
+        description,
+        order_id: rzpOrder.orderId,
+        handler: (response: {
+          razorpay_order_id: string;
+          razorpay_payment_id: string;
+          razorpay_signature: string;
+        }) => resolve(response),
+        modal: {
+          ondismiss: () => reject(new Error("Payment cancelled by user")),
+        },
+        prefill: {
+          name: getName() || "",
+          contact: phone,
+        },
+        theme: { color: "#145B42" },
+      };
+      const rzp = new (
+        window as unknown as {
+          Razorpay: new (o: unknown) => {
+            open: () => void;
+            on: (e: string, cb: (r: unknown) => void) => void;
+          };
+        }
+      ).Razorpay(options);
+      rzp.on("payment.failed", (resp: unknown) => {
+        const r = resp as { error?: { description?: string } };
+        reject(new Error(r?.error?.description || "Payment failed"));
+      });
+      rzp.open();
+    });
+  };
+
+  const handleSendWalletOtp = async () => {
+    setError("");
+    setWalletMsg("");
+    setWalletOtpSending(true);
+    try {
+      await walletOtpSend();
+      setWalletOtpSent(true);
+      setWalletMsg("OTP sent to your WhatsApp. Enter the 6-digit code to pay from wallet.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send OTP. Please try again.");
+    } finally {
+      setWalletOtpSending(false);
+    }
+  };
+
+  const handleWalletTopup = async () => {
+    setError("");
+    setWalletMsg("");
+    const amount = Number(topupAmount);
+    if (!Number.isFinite(amount) || amount < 10) {
+      setError("Minimum wallet top-up is ₹10.");
+      return;
+    }
+    setTopupBusy(true);
+    try {
+      const key =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `wt-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+      const rzpOrder = await walletTopupCreate({
+        data: { amount, idempotency_key: key },
+      });
+      const payment = await openRazorpayCheckout(rzpOrder, "Wallet top-up");
+      const result = await walletTopupVerify({ data: payment });
+      setWalletBalanceValue(result.balance);
+      setWalletOtpSent(false);
+      setWalletOtpCode("");
+      setWalletMsg(`₹${Math.round(result.balance)} in your wallet. Now send the OTP to pay.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Wallet top-up failed");
+    } finally {
+      setTopupBusy(false);
+    }
   };
 
   const handlePay = async (e: React.FormEvent) => {
@@ -316,53 +444,45 @@ export default function CheckoutPage() {
         return;
       }
 
+      // Wallet: full payment from balance, gated by the WhatsApp OTP sent
+      // to the logged-in number. The server re-checks balance + OTP and
+      // debits inside the order transaction.
+      if (payMethod === "wallet") {
+        if (walletBalanceValue == null || walletBalanceValue < total) {
+          setError(
+            `Insufficient wallet balance (₹${walletBalanceValue ?? 0}). Please add money to your wallet and try again.`,
+          );
+          setIsProcessing(false);
+          return;
+        }
+        if (!walletOtpSent) {
+          setError("Please tap 'Send OTP on WhatsApp', then enter the code you received.");
+          setIsProcessing(false);
+          return;
+        }
+        if (!/^\d{6}$/.test(walletOtpCode.trim())) {
+          setError("Please enter the 6-digit OTP sent to your WhatsApp.");
+          setIsProcessing(false);
+          return;
+        }
+        const result = await placeCodOrder({
+          data: {
+            order: orderPayload,
+            items: itemsPayload,
+            idempotency_key,
+            payment_method: "wallet",
+            wallet_otp_code: walletOtpCode.trim(),
+          },
+        });
+        finalizeOrderSuccess(result.orderNumber);
+        return;
+      }
+
       const rzpOrder = await createRazorpayOrder({
         data: { amount: total, order: orderPayload, items: itemsPayload, idempotency_key },
       });
 
-      await loadRazorpayScript();
-
-      const paymentResponse = await new Promise<{
-        razorpay_order_id: string;
-        razorpay_payment_id: string;
-        razorpay_signature: string;
-      }>((resolve, reject) => {
-        const options = {
-          key: rzpOrder.keyId,
-          amount: rzpOrder.amount,
-          currency: rzpOrder.currency,
-          checkout_config_id: "config_U8Sx5GgMunQ348",
-          name: "Manapalle Products",
-          description: "Order payment",
-          order_id: rzpOrder.orderId,
-          handler: (response: {
-            razorpay_order_id: string;
-            razorpay_payment_id: string;
-            razorpay_signature: string;
-          }) => resolve(response),
-          modal: {
-            ondismiss: () => reject(new Error("Payment cancelled by user")),
-          },
-          prefill: {
-            name: customerName,
-            contact: phone,
-          },
-          theme: { color: "#145B42" },
-        };
-        const rzp = new (
-          window as unknown as {
-            Razorpay: new (o: unknown) => {
-              open: () => void;
-              on: (e: string, cb: (r: unknown) => void) => void;
-            };
-          }
-        ).Razorpay(options);
-        rzp.on("payment.failed", (resp: unknown) => {
-          const r = resp as { error?: { description?: string } };
-          reject(new Error(r?.error?.description || "Payment failed"));
-        });
-        rzp.open();
-      });
+      const paymentResponse = await openRazorpayCheckout(rzpOrder, "Order payment");
 
       const result = await placePaidOrder({
         data: {
@@ -670,7 +790,97 @@ export default function CheckoutPage() {
                         : `Available on orders above ₹${codMin.toLocaleString("en-IN")}`}
                     </span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod("wallet")}
+                    aria-pressed={payMethod === "wallet"}
+                    className={`rounded-xl border px-4 py-3 text-left transition ${
+                      payMethod === "wallet"
+                        ? "border-primary bg-primary/10 ring-2 ring-primary"
+                        : "border-border bg-background hover:bg-muted"
+                    }`}
+                  >
+                    <span className="block text-sm font-semibold">Pay from Wallet</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {walletBalanceValue == null
+                        ? "OTP verification on WhatsApp"
+                        : `Balance: ₹${Math.round(walletBalanceValue)} · OTP on WhatsApp`}
+                    </span>
+                  </button>
                 </div>
+
+                {payMethod === "wallet" && (
+                  <div className="mt-3 space-y-3 rounded-xl border border-border bg-muted/40 px-4 py-3">
+                    <p className="text-sm text-muted-foreground">
+                      Wallet balance:{" "}
+                      <span className="font-semibold text-foreground">
+                        ₹{walletBalanceValue == null ? "…" : Math.round(walletBalanceValue)}
+                      </span>
+                      {walletBalanceValue != null && walletBalanceValue >= total
+                        ? " — enough for this order."
+                        : " — add money to cover this order in full."}
+                    </p>
+                    {(walletBalanceValue == null || walletBalanceValue < total) && (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={10}
+                          value={topupAmount}
+                          onChange={(e) => setTopupAmount(e.target.value)}
+                          aria-label="Wallet top-up amount in rupees"
+                          className="w-28 rounded-lg border bg-background px-3 py-2 text-sm font-medium outline-none focus:ring-2 focus:ring-primary"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleWalletTopup()}
+                          disabled={topupBusy}
+                          className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
+                        >
+                          {topupBusy ? "Adding…" : "Add Money"}
+                        </button>
+                      </div>
+                    )}
+                    {walletBalanceValue != null && walletBalanceValue >= total && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleSendWalletOtp()}
+                            disabled={walletOtpSending}
+                            className="rounded-lg bg-[#128C4B] px-4 py-2 text-sm font-semibold text-white transition hover:brightness-110 disabled:opacity-50"
+                          >
+                            {walletOtpSending
+                              ? "Sending…"
+                              : walletOtpSent
+                                ? "Resend OTP on WhatsApp"
+                                : "Send OTP on WhatsApp"}
+                          </button>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={6}
+                            value={walletOtpCode}
+                            onChange={(e) =>
+                              setWalletOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                            }
+                            placeholder="6-digit OTP"
+                            aria-label="Wallet OTP from WhatsApp"
+                            className="w-36 rounded-lg border bg-background px-3 py-2 text-sm font-medium tracking-widest outline-none focus:ring-2 focus:ring-primary"
+                          />
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          A code will arrive on your WhatsApp number. Enter it above, then
+                          place the order.
+                        </p>
+                      </div>
+                    )}
+                    {walletMsg && (
+                      <p className="text-sm font-medium text-green-700">{walletMsg}</p>
+                    )}
+                  </div>
+                )}
                 {!codAllowed && (
                   <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-400 sm:text-sm">
                     Cash on Delivery is available only for orders above ₹
@@ -691,7 +901,7 @@ export default function CheckoutPage() {
                 className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3.5 text-base font-semibold text-primary-foreground transition hover:opacity-90 active:scale-[0.98] disabled:opacity-50 sm:mt-6 sm:py-4 sm:text-lg"
               >
                 {isProcessing
-                  ? payMethod === "cod"
+                  ? payMethod !== "online"
                     ? "Placing Order..."
                     : "Processing Payment..."
                   : !ordersOpen
@@ -700,7 +910,9 @@ export default function CheckoutPage() {
                       ? "Choose a payment method"
                       : payMethod === "cod"
                         ? "Place Order (Cash on Delivery)"
-                        : "Pay Online"}
+                        : payMethod === "wallet"
+                          ? `Pay ₹${Math.round(total)} from Wallet`
+                          : "Pay Online"}
               </button>
             </div>
           </div>

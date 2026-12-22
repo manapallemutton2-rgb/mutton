@@ -56,6 +56,7 @@ import {
   productImages,
   adminDailyStats,
   adminCustomers,
+  adminWalletCredit,
   getCategories,
   getSubcategories,
   getCommunities,
@@ -396,14 +397,46 @@ function CustomersTab() {
                 <div className="text-sm text-muted-foreground">
                   Last login: {new Date(r.last_seen).toLocaleDateString()}
                 </div>
-                <a
-                  href={`https://wa.me/91${r.phone.replace(/\D/g, "").slice(-10)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="rounded-lg bg-[#25D366] px-2.5 py-1 text-xs font-semibold text-white transition hover:brightness-95 active:scale-[0.98]"
-                >
-                  WhatsApp
-                </a>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const entered = window.prompt(
+                        `Add wallet money for ${r.name} (${r.phone})\nEnter amount in ₹:`,
+                      );
+                      if (entered == null) return;
+                      const amount = Number(entered);
+                      if (!Number.isFinite(amount) || amount <= 0) {
+                        alert("Please enter a valid amount greater than 0.");
+                        return;
+                      }
+                      try {
+                        const res = await adminWalletCredit({
+                          data: { phone: r.phone, amount, note: "Admin credit" },
+                        });
+                        alert(
+                          `₹${Math.round(amount)} added to ${r.name}'s wallet. New balance: ₹${Math.round(res.balance)}.`,
+                        );
+                      } catch (err) {
+                        alert(
+                          "Wallet credit failed: " +
+                            (err instanceof Error ? err.message : "Unknown error"),
+                        );
+                      }
+                    }}
+                    className="rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground transition hover:opacity-90 active:scale-[0.98]"
+                  >
+                    Add Wallet Money
+                  </button>
+                  <a
+                    href={`https://wa.me/91${r.phone.replace(/\D/g, "").slice(-10)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-lg bg-[#25D366] px-2.5 py-1 text-xs font-semibold text-white transition hover:brightness-95 active:scale-[0.98]"
+                  >
+                    WhatsApp
+                  </a>
+                </div>
               </div>
             </div>
           ))}

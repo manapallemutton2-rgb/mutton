@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from . import db
 from .clients import close_http_client
 from .config import IMAGE_BUCKET, media_dir, validate_secrets
-from .routers import admin_auth, admin_ops, auth, catalog, orders, payments, site, whatsapp
+from .routers import admin_auth, admin_ops, auth, catalog, orders, payments, site, wallet, whatsapp
 
 logging.basicConfig(
     level=logging.INFO,
@@ -119,6 +119,8 @@ app.include_router(orders.router)
 app.include_router(payments.router)
 app.include_router(whatsapp.router)
 app.include_router(site.router)
+app.include_router(wallet.router)
+app.include_router(wallet.admin_router)
 
 # Product images live on disk; nginx serves /media/ directly in production and
 # this mount keeps the dev server working.

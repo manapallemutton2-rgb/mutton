@@ -33,7 +33,10 @@ from fastapi import APIRouter, Depends
 from .. import db
 from ..auth import require_admin
 from ..config import IMAGE_BUCKET, image_url_for, media_dir
-from ..services.common import convert_quantity, fetch_units
+from decimal import Decimal
+
+from ..services.common import clean_phone, convert_quantity, fetch_units
+from ..services.wallet import TXN_REFUND, apply_txn, lock_balance
 
 log = logging.getLogger("admin")
 
@@ -888,7 +891,9 @@ async def delete_order(payload: dict) -> dict:
     # Return stock for a live order before deleting; a cancelled order
     # already had its stock restored at cancellation time.
     row = await db.fetchrow(
-        "SELECT fulfillment_status FROM orders WHERE id = $1", order_id
+        "SELECT fulfillment_status, phone, order_number, wallet_paid "
+        "FROM orders WHERE id = $1",
+        order_id,
     )
     if row and (row["fulfillment_status"] or "placed") != "cancelled":
         items = await db.fetch(
@@ -909,6 +914,19 @@ async def delete_order(payload: dict) -> dict:
             await db.execute(
                 "SELECT restore_product_stock($1::uuid, $2::numeric)", pid, converted
             )
+        # Live wallet order being deleted: money goes back to the wallet
+        # (a cancelled order was already refunded at cancellation time).
+        wallet_paid = Decimal(str(row["wallet_paid"] or 0))
+        if wallet_paid > 0:
+            async with db.transaction() as conn:
+                await apply_txn(
+                    conn,
+                    clean_phone(row["phone"]) or "",
+                    wallet_paid,
+                    TXN_REFUND,
+                    order_number=row["order_number"],
+                    note="Order deleted",
+                )
     await _run(db.execute("DELETE FROM orders WHERE id = $1", order_id))
     return {"success": True}
 
@@ -1134,7 +1152,8 @@ async def admin_update_order_status(payload: dict) -> dict:
     # serialise here, so stock restore/deduct can never run twice.
     async with db.transaction() as conn:
         row = await conn.fetchrow(
-            "SELECT fulfillment_status FROM orders WHERE id = $1 FOR UPDATE",
+            "SELECT fulfillment_status, phone, order_number, wallet_paid "
+            "FROM orders WHERE id = $1 FOR UPDATE",
             order_id,
         )
         if row is None:
@@ -1183,6 +1202,36 @@ async def admin_update_order_status(payload: dict) -> dict:
                             "Not enough stock to restore this order. "
                             "Add stock first, or keep it cancelled."
                         )
+
+        # Wallet money follows the order: cancel refunds the wallet,
+        # un-cancelling re-debits it (balance must cover it).
+        wallet_paid = Decimal(str(row["wallet_paid"] or 0))
+        if wallet_paid > 0 and (new_status == "cancelled") != (old_status == "cancelled"):
+            wallet_phone = clean_phone(row["phone"]) or ""
+            if new_status == "cancelled":
+                await apply_txn(
+                    conn,
+                    wallet_phone,
+                    wallet_paid,
+                    TXN_REFUND,
+                    order_number=row["order_number"],
+                    note="Order cancelled",
+                )
+            else:
+                balance = await lock_balance(conn, wallet_phone)
+                if balance < wallet_paid:
+                    raise RuntimeError(
+                        "Customer wallet balance is too low to restore this order. "
+                        "Ask them to top up, or keep it cancelled."
+                    )
+                await apply_txn(
+                    conn,
+                    wallet_phone,
+                    -wallet_paid,
+                    "order_payment",
+                    order_number=row["order_number"],
+                    note="Order restored",
+                )
 
         await conn.execute(
             "UPDATE orders SET fulfillment_status = $1 WHERE id = $2",

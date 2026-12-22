@@ -489,6 +489,8 @@ type OrderInput = {
   community_name: string;
   block_name: string;
   total: number;
+  payment_method?: string | null;
+  wallet_otp_code?: string | null;
 };
 
 type PaymentInput = {
@@ -514,11 +516,75 @@ export function placePaidOrder({
   return post<{ success: boolean; orderNumber: string }>("/api/payments/verify", data);
 }
 
-/** Cash on delivery: no Razorpay call, the order is written straight away. */
+/** Cash on delivery: no Razorpay call, the order is written straight away.
+ * Also used for wallet payment (`payment_method: "wallet"` + OTP code). */
 export function placeCodOrder({
   data,
-}: Args<{ order: OrderInput; items: OrderItemInput[]; idempotency_key?: string }>) {
+}: Args<{
+  order: OrderInput;
+  items: OrderItemInput[];
+  idempotency_key?: string;
+  payment_method?: string | null;
+  wallet_otp_code?: string | null;
+}>) {
   return post<{ success: boolean; orderNumber: string }>("/api/orders/place", data);
+}
+
+// ----------------------------------------------------------- wallet
+
+export function walletBalance() {
+  return get<{ phone: string; balance: number }>("/api/wallet/balance");
+}
+
+export function walletTransactions() {
+  return get<{
+    transactions: Array<{
+      id: string;
+      amount: number;
+      type: string;
+      order_number?: string | null;
+      note?: string | null;
+      balance_after: number;
+      created_at: string;
+    }>;
+  }>("/api/wallet/transactions");
+}
+
+export function walletTopupCreate({
+  data,
+}: Args<{ amount: number; idempotency_key?: string }>) {
+  return post<{ orderId: string; amount: number; currency: string; keyId: string }>(
+    "/api/wallet/topup/create-order",
+    data,
+  );
+}
+
+export function walletTopupVerify({
+  data,
+}: Args<{ razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }>) {
+  return post<{ success: boolean; balance: number }>("/api/wallet/topup/verify", data);
+}
+
+/** Sends the wallet-spend OTP to the logged-in customer's WhatsApp
+ * (AiSensy `wallet_verification` template). The code itself is submitted
+ * with the order via placeCodOrder's wallet_otp_code. */
+export function walletOtpSend() {
+  return post<{ sent: boolean; phone: string }>("/api/wallet/otp/send", {});
+}
+
+export function adminWalletCredit({
+  data,
+}: Args<{ phone: string; amount: number; note?: string }>) {
+  return post<{ success: boolean; phone: string; balance: number }>(
+    "/api/admin/wallet/credit",
+    data,
+  );
+}
+
+export function adminWalletBalance(phone: string) {
+  return get<{ phone: string; balance: number }>(
+    `/api/admin/wallet/balance?phone=${encodeURIComponent(phone)}`,
+  );
 }
 
 // ------------------------------------------------------------- whatsapp

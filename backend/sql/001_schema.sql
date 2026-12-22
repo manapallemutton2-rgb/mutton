@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS orders (
   email TEXT,
   fulfillment_status TEXT NOT NULL DEFAULT 'placed',
   idempotency_key TEXT,
+  wallet_paid NUMERIC NOT NULL DEFAULT 0,
   razorpay_order_id TEXT,
   razorpay_payment_id TEXT,
   razorpay_signature TEXT,
@@ -161,6 +162,62 @@ CREATE INDEX IF NOT EXISTS idx_site_visitors_first_seen
 -- Login OTPs (only used when OTP_LOGIN_ENABLED=1): HMAC hashes only,
 -- 10-minute expiry, locked after 5 wrong attempts.
 CREATE TABLE IF NOT EXISTS otp_challenges (
+  phone TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  attempts INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Existing databases (orders created before wallet) get the column here;
+-- fresh installs already have it from the CREATE TABLE above.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS wallet_paid NUMERIC NOT NULL DEFAULT 0;
+
+-- --------------------------------------------------------------------- wallet
+-- One balance row per customer phone, an append-only ledger, Razorpay
+-- top-up stagings, and the WhatsApp OTP challenges that gate spending.
+CREATE TABLE IF NOT EXISTS wallets (
+  phone TEXT PRIMARY KEY,
+  balance NUMERIC NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS wallet_transactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  phone TEXT NOT NULL,
+  amount NUMERIC NOT NULL,
+  type TEXT NOT NULL,
+  order_number TEXT,
+  razorpay_payment_id TEXT,
+  note TEXT,
+  balance_after NUMERIC NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wallet_transactions_phone_created
+  ON wallet_transactions (phone, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS wallet_topups (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  phone TEXT NOT NULL,
+  amount NUMERIC NOT NULL,
+  razorpay_order_id TEXT NOT NULL,
+  razorpay_payment_id TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  idempotency_key TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_wallet_topups_razorpay_order_id
+  ON wallet_topups (razorpay_order_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_wallet_topups_idempotency_key
+  ON wallet_topups (idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+-- Wallet-spend OTPs (separate from login OTPs so a login code can never
+-- authorise a wallet debit): HMAC hashes only, 10-minute expiry, locked
+-- after 5 wrong attempts. Delivered via WhatsApp (wallet_verification).
+CREATE TABLE IF NOT EXISTS wallet_otp_challenges (
   phone TEXT PRIMARY KEY,
   code_hash TEXT NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,

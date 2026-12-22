@@ -35,6 +35,7 @@ from ..clients import get_http_client
 from ..config import razorpay_credentials
 from ..services.common import clean_phone, convert_quantity, deduct_order_stock, wait_for_paid_order
 from ..services.pricing import calculate_price_breakdown, js_round
+from ..services.wallet import credit_topup
 
 log = logging.getLogger("payments")
 
@@ -721,6 +722,11 @@ async def handle_razorpay_webhook(raw_body: bytes, signature: str) -> tuple[int,
                 "WHERE razorpay_order_id = $1 AND payment_status = 'pending'",
                 razorpay_order_id,
             )
+            await db.execute(
+                "UPDATE wallet_topups SET status = 'failed' "
+                "WHERE razorpay_order_id = $1 AND status = 'pending'",
+                razorpay_order_id,
+            )
         except Exception as err:  # noqa: BLE001
             log.error("Failed to mark payment failed: %s", err)
             return 500, "error"
@@ -759,6 +765,23 @@ async def handle_razorpay_webhook(raw_body: bytes, signature: str) -> tuple[int,
         if won:
             return 200, "ok"
         log.warning("staging claimed but paid order not found yet: %s", razorpay_order_id)
+        return 500, "processing"
+
+    # ---- Wallet top-up captured ----
+    try:
+        topup = await db.fetchrow(
+            "SELECT id, amount, status FROM wallet_topups WHERE razorpay_order_id = $1",
+            razorpay_order_id,
+        )
+    except Exception as err:  # noqa: BLE001
+        log.error("Failed to load wallet topup: %s", err)
+        return 500, "error"
+    if topup:
+        if p.get("currency") != "INR" or amount != js_round(float(topup.get("amount") or 0) * 100):
+            log.warning("wallet topup amount mismatch payment=%s", payment_id)
+            return 500, "amount mismatch"
+        if await credit_topup(razorpay_order_id, payment_id):
+            return 200, "ok"
         return 500, "processing"
 
     # ---- Legacy: placeholder orders row created before pending_orders ----

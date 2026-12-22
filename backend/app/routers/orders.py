@@ -19,8 +19,10 @@ Fixes over the Supabase version:
 
 from __future__ import annotations
 
+import hmac
 import math
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 import asyncpg
@@ -33,7 +35,9 @@ from ..auth import require_customer
 from ..ratelimit import client_key
 from ..services.common import UNIT_TO_KG, clean_phone, convert_quantity, fetch_units
 from ..services.pricing import calculate_price_breakdown, js_round
+from ..services.wallet import TXN_ORDER_PAYMENT, apply_txn, lock_balance, to_money
 from .auth import normalize_phone
+from .wallet import wallet_otp_hash
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -195,6 +199,38 @@ async def _price_items(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
 
 
 
+async def _verify_wallet_otp(conn: Any, phone: str, code: str) -> None:
+    """Verify + consume the wallet-spend OTP inside the order transaction.
+
+    Runs in the caller's transaction with the challenge row locked, so two
+    parallel checkouts cannot both spend with one code, and a rollback
+    (e.g. stock failure) restores the challenge for a retry. On success the
+    row is deleted — each code pays for exactly one order.
+    """
+    row = await conn.fetchrow(
+        "SELECT code_hash, expires_at, attempts FROM wallet_otp_challenges "
+        "WHERE phone = $1 FOR UPDATE",
+        phone,
+    )
+    if row is None:
+        raise RuntimeError(
+            "Please tap 'Send OTP on WhatsApp' first, then enter the code to pay from wallet."
+        )
+    if row["expires_at"] is None or row["expires_at"] < datetime.now(timezone.utc):
+        await conn.execute("DELETE FROM wallet_otp_challenges WHERE phone = $1", phone)
+        raise RuntimeError("Wallet OTP expired. Please request a new one.")
+    if int(row["attempts"]) >= 5:
+        await conn.execute("DELETE FROM wallet_otp_challenges WHERE phone = $1", phone)
+        raise RuntimeError("Too many incorrect OTP attempts. Please request a new OTP.")
+    if not hmac.compare_digest(wallet_otp_hash(phone, code), str(row["code_hash"])):
+        await conn.execute(
+            "UPDATE wallet_otp_challenges SET attempts = attempts + 1 WHERE phone = $1",
+            phone,
+        )
+        raise RuntimeError("Incorrect wallet OTP. Please try again.")
+    await conn.execute("DELETE FROM wallet_otp_challenges WHERE phone = $1", phone)
+
+
 async def _check_stock(priced: list[dict[str, Any]]) -> None:
     """Fail fast before anything is written when stock is already short."""
     for line in priced:
@@ -261,11 +297,24 @@ async def place_order(
 
     breakdown = calculate_price_breakdown(subtotal)
 
+    # Payment method: COD (default/back-compat) or full wallet payment.
+    # Wallet orders must be paid in full from the wallet balance and are
+    # gated by a WhatsApp OTP (verified + consumed inside the transaction
+    # below, before any debit).
+    payment_method_raw = payload.get("payment_method")
+    if payment_method_raw not in (None, "cod", "wallet"):
+        raise RuntimeError("Invalid payment method")
+    is_wallet = payment_method_raw == "wallet"
+    wallet_phone = normalize_phone(order.get("phone")) or token_phone
+    wallet_otp_code = payload.get("wallet_otp_code")
+    if is_wallet and not (isinstance(wallet_otp_code, str) and wallet_otp_code.strip()):
+        raise RuntimeError("Please enter the OTP sent to your WhatsApp to pay from wallet.")
+
     # COD is only offered on larger orders (setting cod_min_total,
     # default 1000). Enforced here, not just in the UI, so a direct API
     # call cannot bypass it. The comparison uses the SERVER total.
     cod_min = await _cod_min_total()
-    if float(breakdown["total"]) < cod_min:
+    if not is_wallet and float(breakdown["total"]) < cod_min:
         raise RuntimeError(
             f"Cash on Delivery is available only for orders above ₹{int(cod_min):,}."
         )
@@ -278,16 +327,25 @@ async def place_order(
     # app left behind for every cash order.
     try:
         async with db.transaction() as conn:
+            wallet_total = to_money(breakdown["total"])
+            if is_wallet:
+                await _verify_wallet_otp(conn, wallet_phone, str(wallet_otp_code).strip())
+                balance = await lock_balance(conn, wallet_phone)
+                if balance < wallet_total:
+                    raise RuntimeError(
+                        f"Insufficient wallet balance (₹{balance}). "
+                        "Please top up your wallet and try again."
+                    )
             row = await conn.fetchrow(
                 """
                 INSERT INTO orders (
                   phone, customer_name, flat_no, alt_phone, packing_note, email,
                   community_id, block_id, community_name, block_name,
                   total, status, payment_status, payment_method, fulfillment_status,
-                  idempotency_key
+                  idempotency_key, wallet_paid
                 )
                 VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, $8::uuid, $9, $10, $11,
-                        'pending', 'unpaid', 'cod', 'placed', $12)
+                        'pending', $12, $13, 'placed', $14, $15)
                 RETURNING id, order_number
                 """,
                 _clean_phone(order.get("phone")),
@@ -301,7 +359,10 @@ async def place_order(
                 _as_text(order.get("community_name"), "Community", 120),
                 _as_text(order.get("block_name"), "Block", 120),
                 breakdown["total"],
+                "paid" if is_wallet else "unpaid",
+                "wallet" if is_wallet else "cod",
                 idem_key,
+                wallet_total if is_wallet else 0,
             )
             if row is None:
                 raise RuntimeError("Failed to create order")
@@ -337,6 +398,16 @@ async def place_order(
                     raise RuntimeError(
                         f'Insufficient stock for "{product_name}". Only {available} available.'
                     )
+
+            if is_wallet:
+                await apply_txn(
+                    conn,
+                    wallet_phone,
+                    -wallet_total,
+                    TXN_ORDER_PAYMENT,
+                    order_number=row["order_number"],
+                    note="Wallet order payment",
+                )
     except asyncpg.UniqueViolationError:
         # Idempotency race: a concurrent retry with the same key won.
         if idem_key:
