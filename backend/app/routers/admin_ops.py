@@ -551,8 +551,11 @@ async def upload_image(payload: dict) -> dict:
         raise RuntimeError("File too large. Maximum size is 10MB.")
 
     try:
+        # NOTE: `run_sync` does not forward kwargs to the callable, so
+        # `run_sync(b64decode, b64, validate=False)` raised TypeError and
+        # every upload failed with "Invalid upload data". Use a lambda.
         content = await anyio.to_thread.run_sync(
-            base64.b64decode, b64, validate=False
+            lambda: base64.b64decode(b64, validate=False)
         )
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError("Invalid upload data") from exc

@@ -2311,17 +2311,21 @@ function ProductsTab() {
     const room = Math.max(0, 3 - current.length);
     const urls: string[] = [];
     for (const file of files.slice(0, room)) {
-      const base64 = await new Promise<string>((resolve, reject) => {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => resolve((reader.result as string).split(",")[1]);
+        reader.onload = () => resolve(reader.result as string);
         reader.onerror = () => reject(new Error("Failed to read file"));
         reader.readAsDataURL(file);
       });
+      const base64 = dataUrl.split(",")[1];
+      // True MIME from the data itself: file.type is empty for some files,
+      // and guessing image/jpeg for a PNG fails the server's type check.
+      const mime = dataUrl.match(/^data:([^;]+);/)?.[1];
       const result = await adminUploadImage({
         data: {
           fileName: `product_${Date.now()}.jpg`,
           base64,
-          contentType: file.type || "image/jpeg",
+          contentType: mime || file.type || "image/jpeg",
         },
       });
       urls.push(result.publicUrl);
@@ -3473,16 +3477,18 @@ function CategoriesTab() {
       setUploadingId(category.id);
       const extension = file.name.split(".").pop() || "jpg";
       const reader = new FileReader();
-      const base64 = await new Promise<string>((resolve, reject) => {
-        reader.onload = () => resolve((reader.result as string).split(",")[1]);
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        reader.onload = () => resolve(reader.result as string);
         reader.onerror = () => reject(new Error("Failed to read image"));
         reader.readAsDataURL(file);
       });
+      const base64 = dataUrl.split(",")[1];
+      const mime = dataUrl.match(/^data:([^;]+);/)?.[1];
       const result = await adminUploadImage({
         data: {
           fileName: `category_${category.id}_${Date.now()}.${extension}`,
           base64,
-          contentType: file.type,
+          contentType: mime || file.type || "image/jpeg",
         },
       });
       await updateMutation.mutateAsync({ id: category.id, image_url: result.publicUrl });
@@ -4898,14 +4904,16 @@ function SettingsTab() {
     try {
       const ext = file.name.split(".").pop() || "jpg";
       const fileName = `poster_${Date.now()}.${ext}`;
-      const base64 = await new Promise<string>((resolve, reject) => {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => resolve((reader.result as string).split(",")[1]);
+        reader.onload = () => resolve(reader.result as string);
         reader.onerror = () => reject(new Error("Failed to read file"));
         reader.readAsDataURL(file);
       });
+      const base64 = dataUrl.split(",")[1];
+      const mime = dataUrl.match(/^data:([^;]+);/)?.[1];
       const result = await adminUploadImage({
-        data: { fileName, base64, contentType: file.type || "image/jpeg" },
+        data: { fileName, base64, contentType: mime || file.type || "image/jpeg" },
       });
       await persistPosters([...posters, result.publicUrl]);
     } catch (err: unknown) {
