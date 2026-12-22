@@ -917,11 +917,12 @@ async def delete_order(payload: dict) -> dict:
         # Live wallet order being deleted: money goes back to the wallet
         # (a cancelled order was already refunded at cancellation time).
         wallet_paid = Decimal(str(row["wallet_paid"] or 0))
-        if wallet_paid > 0:
+        wallet_phone = clean_phone(row["phone"])
+        if wallet_paid > 0 and wallet_phone:
             async with db.transaction() as conn:
                 await apply_txn(
                     conn,
-                    clean_phone(row["phone"]) or "",
+                    wallet_phone,
                     wallet_paid,
                     TXN_REFUND,
                     order_number=row["order_number"],
@@ -940,6 +941,27 @@ async def delete_all_orders(payload: dict | None = None) -> dict:
     confirm = (payload or {}).get("confirm")
     if not isinstance(confirm, str) or confirm.strip().upper() != "DELETE ALL ORDERS":
         raise RuntimeError('Type "DELETE ALL ORDERS" to confirm')
+
+    # Wallet-paid orders: refund every customer first (each in its own
+    # transaction), so wiping the order book never silently destroys
+    # wallet money. If a refund fails we abort before deleting anything.
+    wallet_orders = await db.fetch(
+        "SELECT phone, order_number, wallet_paid FROM orders "
+        "WHERE wallet_paid > 0 AND COALESCE(fulfillment_status, 'placed') <> 'cancelled'"
+    )
+    for wrow in wallet_orders:
+        wphone = clean_phone(wrow["phone"])
+        if not wphone:
+            continue
+        async with db.transaction() as conn:
+            await apply_txn(
+                conn,
+                wphone,
+                Decimal(str(wrow["wallet_paid"] or 0)),
+                TXN_REFUND,
+                order_number=wrow["order_number"],
+                note="Order deleted (delete all)",
+            )
 
     # order_items -> orders has ON DELETE CASCADE, but delete the items first
     # anyway so this still works if the constraint was ever missing.
@@ -1206,8 +1228,8 @@ async def admin_update_order_status(payload: dict) -> dict:
         # Wallet money follows the order: cancel refunds the wallet,
         # un-cancelling re-debits it (balance must cover it).
         wallet_paid = Decimal(str(row["wallet_paid"] or 0))
-        if wallet_paid > 0 and (new_status == "cancelled") != (old_status == "cancelled"):
-            wallet_phone = clean_phone(row["phone"]) or ""
+        wallet_phone = clean_phone(row["phone"]) or ""
+        if wallet_paid > 0 and wallet_phone and (new_status == "cancelled") != (old_status == "cancelled"):
             if new_status == "cancelled":
                 await apply_txn(
                     conn,

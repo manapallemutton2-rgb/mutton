@@ -45,6 +45,7 @@ export type Order = {
   total: number;
   status: string;
   payment_status: string;
+  payment_method?: string | null;
   email: string | null;
   fulfillment_status: string;
   created_at: string;

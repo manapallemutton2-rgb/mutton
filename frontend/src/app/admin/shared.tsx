@@ -30,15 +30,18 @@ export function AdminQueryError({
 
 export function PaymentBadge({ order }: { order: Order }) {
   const online = isPaidOnline(order);
+  const wallet = order.payment_method === "wallet";
   return (
     <span
       className={`ml-2 inline-block rounded px-1.5 py-0.5 align-middle text-[10px] font-bold ${
-        online
-          ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300"
-          : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+        wallet
+          ? "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300"
+          : online
+            ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300"
+            : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
       }`}
     >
-      {online ? "PAID" : "CASH"}
+      {wallet ? "WALLET" : online ? "PAID" : "CASH"}
     </span>
   );
 }

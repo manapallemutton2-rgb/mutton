@@ -35,7 +35,7 @@ from ..auth import require_customer
 from ..ratelimit import client_key
 from ..services.common import UNIT_TO_KG, clean_phone, convert_quantity, fetch_units
 from ..services.pricing import calculate_price_breakdown, js_round
-from ..services.wallet import TXN_ORDER_PAYMENT, apply_txn, lock_balance, to_money
+from ..services.wallet import TXN_ORDER_PAYMENT, apply_txn, get_balance, lock_balance, to_money
 from .auth import normalize_phone
 from .wallet import wallet_otp_hash
 
@@ -199,36 +199,39 @@ async def _price_items(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
 
 
 
-async def _verify_wallet_otp(conn: Any, phone: str, code: str) -> None:
-    """Verify + consume the wallet-spend OTP inside the order transaction.
+async def _consume_wallet_otp(phone: str, code: str) -> str | None:
+    """Verify + consume the wallet-spend OTP in its own transaction.
 
-    Runs in the caller's transaction with the challenge row locked, so two
-    parallel checkouts cannot both spend with one code, and a rollback
-    (e.g. stock failure) restores the challenge for a retry. On success the
-    row is deleted — each code pays for exactly one order.
+    Returns None on success (challenge deleted — one code pays for exactly
+    one order), else the user-facing error. Runs OUTSIDE the order
+    transaction on purpose: the wrong-attempt increment and the
+    expiry/lockout deletes must COMMIT even when verification fails,
+    otherwise a rollback would silently undo them and the 5-attempt
+    lockout could never engage. Returning (instead of raising) inside the
+    `async with` block is what commits those writes.
     """
-    row = await conn.fetchrow(
-        "SELECT code_hash, expires_at, attempts FROM wallet_otp_challenges "
-        "WHERE phone = $1 FOR UPDATE",
-        phone,
-    )
-    if row is None:
-        raise RuntimeError(
-            "Please tap 'Send OTP on WhatsApp' first, then enter the code to pay from wallet."
-        )
-    if row["expires_at"] is None or row["expires_at"] < datetime.now(timezone.utc):
-        await conn.execute("DELETE FROM wallet_otp_challenges WHERE phone = $1", phone)
-        raise RuntimeError("Wallet OTP expired. Please request a new one.")
-    if int(row["attempts"]) >= 5:
-        await conn.execute("DELETE FROM wallet_otp_challenges WHERE phone = $1", phone)
-        raise RuntimeError("Too many incorrect OTP attempts. Please request a new OTP.")
-    if not hmac.compare_digest(wallet_otp_hash(phone, code), str(row["code_hash"])):
-        await conn.execute(
-            "UPDATE wallet_otp_challenges SET attempts = attempts + 1 WHERE phone = $1",
+    async with db.transaction() as conn:
+        row = await conn.fetchrow(
+            "SELECT code_hash, expires_at, attempts FROM wallet_otp_challenges "
+            "WHERE phone = $1 FOR UPDATE",
             phone,
         )
-        raise RuntimeError("Incorrect wallet OTP. Please try again.")
-    await conn.execute("DELETE FROM wallet_otp_challenges WHERE phone = $1", phone)
+        if row is None:
+            return "Please tap 'Send OTP on WhatsApp' first, then enter the code to pay from wallet."
+        if row["expires_at"] is None or row["expires_at"] < datetime.now(timezone.utc):
+            await conn.execute("DELETE FROM wallet_otp_challenges WHERE phone = $1", phone)
+            return "Wallet OTP expired. Please request a new one."
+        if int(row["attempts"]) >= 5:
+            await conn.execute("DELETE FROM wallet_otp_challenges WHERE phone = $1", phone)
+            return "Too many incorrect OTP attempts. Please request a new OTP."
+        if not hmac.compare_digest(wallet_otp_hash(phone, code), str(row["code_hash"])):
+            await conn.execute(
+                "UPDATE wallet_otp_challenges SET attempts = attempts + 1 WHERE phone = $1",
+                phone,
+            )
+            return "Incorrect wallet OTP. Please try again."
+        await conn.execute("DELETE FROM wallet_otp_challenges WHERE phone = $1", phone)
+        return None
 
 
 async def _check_stock(priced: list[dict[str, Any]]) -> None:
@@ -299,8 +302,8 @@ async def place_order(
 
     # Payment method: COD (default/back-compat) or full wallet payment.
     # Wallet orders must be paid in full from the wallet balance and are
-    # gated by a WhatsApp OTP (verified + consumed inside the transaction
-    # below, before any debit).
+    # gated by a WhatsApp OTP (verified + consumed just below, before the
+    # order transaction debits anything).
     payment_method_raw = payload.get("payment_method")
     if payment_method_raw not in (None, "cod", "wallet"):
         raise RuntimeError("Invalid payment method")
@@ -319,6 +322,19 @@ async def place_order(
             f"Cash on Delivery is available only for orders above ₹{int(cod_min):,}."
         )
 
+    wallet_total = to_money(breakdown["total"])
+    if is_wallet:
+        # Friendly pre-checks BEFORE consuming the OTP, so a balance
+        # problem does not burn the customer's code. The authoritative
+        # balance check under lock still runs inside the order txn below.
+        if await get_balance(wallet_phone) < wallet_total:
+            raise RuntimeError(
+                "Insufficient wallet balance. Please top up your wallet and try again."
+            )
+        otp_error = await _consume_wallet_otp(wallet_phone, str(wallet_otp_code).strip())
+        if otp_error:
+            raise RuntimeError(otp_error)
+
     # Create + items + stock deduction in ONE transaction: a crash or a
     # failed deduction rolls everything back (the previous manual
     # compensating deletes/restores were defeated by a crash mid-flow).
@@ -327,9 +343,7 @@ async def place_order(
     # app left behind for every cash order.
     try:
         async with db.transaction() as conn:
-            wallet_total = to_money(breakdown["total"])
             if is_wallet:
-                await _verify_wallet_otp(conn, wallet_phone, str(wallet_otp_code).strip())
                 balance = await lock_balance(conn, wallet_phone)
                 if balance < wallet_total:
                     raise RuntimeError(

@@ -138,7 +138,11 @@ async def credit_topup(razorpay_order_id: str, payment_id: str) -> bool:
             return False
         if topup["status"] == "credited":
             return True
-        if topup["status"] != "pending":
+        # 'failed' is not terminal: Razorpay lets a customer retry payment
+        # on the same order after a failed attempt, and that later capture
+        # must still credit (this function only runs on captured/verified
+        # payments, never on mere creation).
+        if topup["status"] not in ("pending", "failed"):
             return False
         await conn.execute(
             "UPDATE wallet_topups SET status = 'credited', razorpay_payment_id = $1 "
