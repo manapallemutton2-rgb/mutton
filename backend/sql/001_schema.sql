@@ -429,6 +429,7 @@ INSERT INTO settings (key, value) VALUES
   ('maintenance_message', 'We are currently under maintenance. Please try again later.'),
   ('orders_open', 'true'),
   ('cod_min_total', '1000'),
+  ('wallet_enabled', 'false'),
   ('upi_id', '')
 ON CONFLICT (key) DO NOTHING;
 

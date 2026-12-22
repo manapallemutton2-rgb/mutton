@@ -34,6 +34,18 @@ MAX_AMOUNT = Decimal("50000")
 _CENT = Decimal("0.01")
 
 
+async def wallet_enabled() -> bool:
+    """Admin on/off switch (Settings tab, key `wallet_enabled`).
+
+    Default OFF: a missing row means disabled, so the wallet only opens
+    when the admin explicitly turns it on. Gates customer top-up/OTP and
+    wallet checkout; refunds and webhook credits are never gated (money
+    already taken must always be able to move).
+    """
+    value = await db.fetchval("SELECT value FROM settings WHERE key = 'wallet_enabled'")
+    return value == "true"
+
+
 def to_money(value: Any) -> Decimal:
     """Coerce a DB/API numeric to a 2dp Decimal (the pool's numeric codec
     hands back floats; money must never be summed as binary floats)."""

@@ -36,6 +36,7 @@ PUBLIC_SETTINGS = frozenset(
         "popup_sheep",
         "popup_users",
         "popup_message",
+        "wallet_enabled",
     }
 )
 

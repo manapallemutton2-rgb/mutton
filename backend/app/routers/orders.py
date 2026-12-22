@@ -35,7 +35,7 @@ from ..auth import require_customer
 from ..ratelimit import client_key
 from ..services.common import UNIT_TO_KG, clean_phone, convert_quantity, fetch_units
 from ..services.pricing import calculate_price_breakdown, js_round
-from ..services.wallet import TXN_ORDER_PAYMENT, apply_txn, get_balance, lock_balance, to_money
+from ..services.wallet import TXN_ORDER_PAYMENT, apply_txn, get_balance, lock_balance, to_money, wallet_enabled
 from .auth import normalize_phone
 from .wallet import wallet_otp_hash
 
@@ -324,6 +324,8 @@ async def place_order(
 
     wallet_total = to_money(breakdown["total"])
     if is_wallet:
+        if not await wallet_enabled():
+            raise RuntimeError("Wallet payment is currently unavailable. Please pay online or choose Cash on Delivery.")
         # Friendly pre-checks BEFORE consuming the OTP, so a balance
         # problem does not burn the customer's code. The authoritative
         # balance check under lock still runs inside the order txn below.

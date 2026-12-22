@@ -512,12 +512,20 @@ export default function CheckoutPage() {
   const codMin =
     Number.isFinite(codMinParsed) && codMinParsed > 0 ? codMinParsed : 1000;
   const codAllowed = total >= codMin;
+  // Wallet is admin-controlled and defaults OFF: the option is hidden
+  // entirely until Admin > Settings turns it on. The server enforces the
+  // same gate, so a stale page cannot sneak a wallet payment through.
+  const walletEnabled = settings?.wallet_enabled === "true";
 
   // If the cart drops below the COD threshold after COD was picked,
   // clear the selection so the submit button cannot promise COD.
   useEffect(() => {
     if (!codAllowed && payMethod === "cod") setPayMethod(null);
   }, [codAllowed, payMethod]);
+
+  useEffect(() => {
+    if (!walletEnabled && payMethod === "wallet") setPayMethod(null);
+  }, [walletEnabled, payMethod]);
 
   const placeOrder = handlePay;
 
@@ -790,6 +798,7 @@ export default function CheckoutPage() {
                         : `Available on orders above ₹${codMin.toLocaleString("en-IN")}`}
                     </span>
                   </button>
+                  {walletEnabled && (
                   <button
                     type="button"
                     onClick={() => setPayMethod("wallet")}
@@ -807,9 +816,10 @@ export default function CheckoutPage() {
                         : `Balance: ₹${Math.round(walletBalanceValue)} · OTP on WhatsApp`}
                     </span>
                   </button>
+                  )}
                 </div>
 
-                {payMethod === "wallet" && (
+                {payMethod === "wallet" && walletEnabled && (
                   <div className="mt-3 space-y-3 rounded-xl border border-border bg-muted/40 px-4 py-3">
                     <p className="text-sm text-muted-foreground">
                       Wallet balance:{" "}

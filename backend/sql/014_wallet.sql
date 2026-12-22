@@ -8,6 +8,11 @@
 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS wallet_paid NUMERIC NOT NULL DEFAULT 0;
 
+-- Wallet starts OFF on existing databases too; the admin turns it on
+-- from Admin > Settings when ready. Missing row also means OFF.
+INSERT INTO settings (key, value) VALUES ('wallet_enabled', 'false')
+ON CONFLICT (key) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS wallets (
   phone TEXT PRIMARY KEY,
   balance NUMERIC NOT NULL DEFAULT 0,

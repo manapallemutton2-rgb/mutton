@@ -14,6 +14,7 @@ import {
   PowerOff,
   Bluetooth,
   ShoppingCart,
+  Wallet,
   Megaphone,
   Trash2,
   Download,
@@ -4891,6 +4892,14 @@ function SettingsTab() {
     queryClient.invalidateQueries({ queryKey: ["settings"] });
   };
 
+  const walletEnabled = settings.wallet_enabled === "true";
+
+  const toggleWallet = async () => {
+    const newValue = walletEnabled ? "false" : "true";
+    await adminUpdateSettings({ data: { key: "wallet_enabled", value: newValue } });
+    queryClient.invalidateQueries({ queryKey: ["settings"] });
+  };
+
   const saveUpiId = async () => {
     await adminUpdateSettings({ data: { key: "upi_id", value: upiId.trim() } });
     queryClient.invalidateQueries({ queryKey: ["settings"] });
@@ -5018,6 +5027,40 @@ function SettingsTab() {
             <span
               className={`absolute top-1.5 h-7 w-7 rounded-full bg-white shadow transition-transform ${
                 ordersOpen ? "left-1.5" : "left-8"
+              }`}
+            />
+          </button>
+        </div>
+      </div>
+
+      {/* Customer Wallet (on/off) */}
+      <div className="rounded-xl border bg-card p-4 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex-1">
+            <h3 className="flex items-center gap-2 text-lg font-semibold sm:text-xl">
+              {walletEnabled ? (
+                <Wallet className="h-5 w-5 text-green-500 sm:h-6 sm:w-6" />
+              ) : (
+                <Wallet className="h-5 w-5 text-red-500 sm:h-6 sm:w-6" />
+              )}
+              Customer Wallet
+            </h3>
+            <p className="mt-2 text-sm text-muted-foreground sm:text-base">
+              {walletEnabled
+                ? "Wallet is ON. Customers can top up and pay from wallet (WhatsApp OTP at checkout)."
+                : "Wallet is OFF. Customers cannot top up or pay from wallet. Existing balances stay safe and refunds still work."}
+            </p>
+          </div>
+          <button
+            onClick={toggleWallet}
+            aria-label={walletEnabled ? "Turn wallet off" : "Turn wallet on"}
+            className={`relative h-10 w-16 shrink-0 rounded-full transition-colors ${
+              walletEnabled ? "bg-green-500" : "bg-red-500"
+            }`}
+          >
+            <span
+              className={`absolute top-1.5 h-7 w-7 rounded-full bg-white shadow transition-transform ${
+                walletEnabled ? "left-8" : "left-1.5"
               }`}
             />
           </button>

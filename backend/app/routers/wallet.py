@@ -38,6 +38,7 @@ from ..services.wallet import (
     credit_topup,
     get_balance,
     validate_amount,
+    wallet_enabled,
 )
 
 log = logging.getLogger("wallet")
@@ -51,6 +52,14 @@ TOPUP_CREATE_LIMIT, TOPUP_CREATE_WINDOW = 6, 60.0
 TOPUP_VERIFY_LIMIT, TOPUP_VERIFY_WINDOW = 20, 60.0
 OTP_SEND_PHONE_LIMIT, OTP_SEND_PHONE_WINDOW = 3, 600.0
 OTP_SEND_IP_LIMIT, OTP_SEND_IP_WINDOW = 10, 600.0
+
+
+async def _require_wallet_on() -> None:
+    """Gate customer wallet actions behind the admin on/off switch.
+    Balance/transaction reads and admin credit stay available while off;
+    refunds and webhook credits are never gated."""
+    if not await wallet_enabled():
+        raise RuntimeError("Wallet is currently unavailable. Please try again later.")
 
 
 def _customer_phone(customer: dict) -> str:
@@ -105,6 +114,7 @@ async def wallet_transactions(customer: dict = Depends(require_customer)) -> dic
 async def topup_create_order(
     request: Request, payload: dict, customer: dict = Depends(require_customer)
 ) -> dict:
+    await _require_wallet_on()
     phone = _customer_phone(customer)
     await ratelimit.enforce(
         "wallet-topup-create",
@@ -200,6 +210,9 @@ async def topup_create_order(
 async def topup_verify(
     request: Request, payload: dict, customer: dict = Depends(require_customer)
 ) -> dict:
+    # Deliberately NOT gated by the on/off switch: the money was already
+    # captured by Razorpay, so accepting the credit must never be refused
+    # (the webhook credits it independently either way).
     phone = _customer_phone(customer)
     await ratelimit.enforce(
         "wallet-topup-verify",
@@ -303,6 +316,7 @@ async def _deliver_wallet_otp(phone: str, code: str) -> bool:
 async def wallet_otp_send(
     request: Request, customer: dict = Depends(require_customer)
 ) -> dict:
+    await _require_wallet_on()
     phone = _customer_phone(customer)
     await ratelimit.enforce(
         "wallet-otp-phone",
