@@ -30,6 +30,11 @@ function fmt12h([h, m]: [number, number]): string {
   return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${suffix}`;
 }
 
+/** Format an HH:MM setting as a 12-hour time (e.g. "17:30" -> "5:30 PM"). */
+export function formatDeliveryTime(value: string | undefined, fallback: string): string {
+  return fmt12h(parseTime(value, fallback));
+}
+
 export function computeDeliverySlotLabel(
   settings: DeliverySettings,
   now: Date = new Date(),

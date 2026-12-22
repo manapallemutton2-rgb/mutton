@@ -66,6 +66,7 @@ import {
 } from "@/lib/api";
 import { usePageTitle } from "@/lib/use-page-title";
 import { unitToKg } from "@/lib/cart";
+import { computeDeliverySlotLabel, formatDeliveryTime } from "@/lib/delivery-slot";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { Block, Category, Community, Order, OrderItem, Product, Subcategory } from "@/lib/admin-types";
 import { ORDERS_PER_PAGE } from "@/lib/admin-types";
@@ -4923,18 +4924,29 @@ function SettingsTab() {
     queryClient.invalidateQueries({ queryKey: ["settings"] });
   };
 
+  const resetDeliveryDefaults = () => {
+    setDeliveryCutoff("13:00");
+    setMorningStart("06:00");
+    setMorningEnd("10:00");
+    setEveningStart("17:30");
+    setEveningEnd("19:30");
+    setDeliveryError("");
+  };
+
   const saveDeliverySlots = async () => {
     setDeliveryError("");
-    const entries: Array<[string, string]> = [
-      ["delivery_cutoff", deliveryCutoff],
-      ["delivery_morning_start", morningStart],
-      ["delivery_morning_end", morningEnd],
-      ["delivery_evening_start", eveningStart],
-      ["delivery_evening_end", eveningEnd],
+    const entries: Array<[string, string, string]> = [
+      ["delivery_cutoff", deliveryCutoff, "Cutoff time"],
+      ["delivery_morning_start", morningStart, "Morning delivery from"],
+      ["delivery_morning_end", morningEnd, "Morning delivery till"],
+      ["delivery_evening_start", eveningStart, "Evening delivery from"],
+      ["delivery_evening_end", eveningEnd, "Evening delivery till"],
     ];
-    for (const [key, value] of entries) {
+    for (const [, value, label] of entries) {
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
-        setDeliveryError(`Invalid time "${value}". Use 24-hour HH:MM, e.g. 17:30.`);
+        setDeliveryError(
+          `"${label}" is not a valid time ("${value}"). Use 24-hour HH:MM, e.g. 17:30.`,
+        );
         return;
       }
     }
@@ -5126,70 +5138,138 @@ function SettingsTab() {
           Delivery Slots
         </h3>
         <p className="mb-4 text-sm text-muted-foreground sm:text-base">
-          Orders before the cutoff get the evening slot the same day; orders
-          at/after the cutoff get the morning slot next day. The assigned
-          slot is shown at checkout, on the order, and in WhatsApp. Times are
-          IST (24-hour).
+          The delivery time is picked automatically from the time the order is
+          placed. Customers do not choose it. Edit the times below, then press
+          Save. Times are IST.
         </p>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+
+        {/* Live explanation of the two cases, updating as the admin edits. */}
+        <div className="mb-5 grid gap-2 sm:grid-cols-2">
+          <div className="rounded-xl border border-green-200 bg-green-50 p-3">
+            <p className="text-xs font-medium uppercase tracking-wide text-green-800">
+              Order before {formatDeliveryTime(deliveryCutoff, "13:00")}
+            </p>
+            <p className="mt-1 font-semibold">Delivered today evening</p>
+            <p className="text-sm text-muted-foreground">
+              {formatDeliveryTime(eveningStart, "17:30")} – {formatDeliveryTime(eveningEnd, "19:30")}
+            </p>
+          </div>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+            <p className="text-xs font-medium uppercase tracking-wide text-amber-800">
+              Order at/after {formatDeliveryTime(deliveryCutoff, "13:00")}
+            </p>
+            <p className="mt-1 font-semibold">Delivered tomorrow morning</p>
+            <p className="text-sm text-muted-foreground">
+              {formatDeliveryTime(morningStart, "06:00")} – {formatDeliveryTime(morningEnd, "10:00")}
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-4">
           <div>
             <label className="mb-1.5 block text-sm font-medium">Cutoff time</label>
             <input
               type="time"
               value={deliveryCutoff}
               onChange={(e) => setDeliveryCutoff(e.target.value)}
-              className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+              className="w-full max-w-xs rounded-xl border bg-background px-3 py-2.5 text-base"
             />
-            <p className="mt-1 text-xs text-muted-foreground">Default 13:00 (1 PM)</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {formatDeliveryTime(deliveryCutoff, "13:00")} = after this time, delivery moves to
+              the next morning.
+            </p>
           </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">Morning from</label>
-            <input
-              type="time"
-              value={morningStart}
-              onChange={(e) => setMorningStart(e.target.value)}
-              className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
-            />
+
+          <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+            <div className="col-span-2 text-sm font-semibold">Morning delivery</div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">From</label>
+              <input
+                type="time"
+                value={morningStart}
+                onChange={(e) => setMorningStart(e.target.value)}
+                className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                {formatDeliveryTime(morningStart, "06:00")}
+              </p>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">Till</label>
+              <input
+                type="time"
+                value={morningEnd}
+                onChange={(e) => setMorningEnd(e.target.value)}
+                className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                {formatDeliveryTime(morningEnd, "10:00")}
+              </p>
+            </div>
           </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">Morning till</label>
-            <input
-              type="time"
-              value={morningEnd}
-              onChange={(e) => setMorningEnd(e.target.value)}
-              className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">Evening from</label>
-            <input
-              type="time"
-              value={eveningStart}
-              onChange={(e) => setEveningStart(e.target.value)}
-              className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium">Evening till</label>
-            <input
-              type="time"
-              value={eveningEnd}
-              onChange={(e) => setEveningEnd(e.target.value)}
-              className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
-            />
+
+          <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+            <div className="col-span-2 text-sm font-semibold">Evening delivery</div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">From</label>
+              <input
+                type="time"
+                value={eveningStart}
+                onChange={(e) => setEveningStart(e.target.value)}
+                className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                {formatDeliveryTime(eveningStart, "17:30")}
+              </p>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium">Till</label>
+              <input
+                type="time"
+                value={eveningEnd}
+                onChange={(e) => setEveningEnd(e.target.value)}
+                className="w-full rounded-xl border bg-background px-3 py-2.5 text-base"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                {formatDeliveryTime(eveningEnd, "19:30")}
+              </p>
+            </div>
           </div>
         </div>
+
+        <p className="mt-4 rounded-xl bg-muted/60 px-3 py-2.5 text-sm">
+          <span className="font-semibold">Right now a customer would see: </span>
+          {computeDeliverySlotLabel({
+            delivery_cutoff: deliveryCutoff,
+            delivery_morning_start: morningStart,
+            delivery_morning_end: morningEnd,
+            delivery_evening_start: eveningStart,
+            delivery_evening_end: eveningEnd,
+          })}
+          <span className="block text-xs text-muted-foreground">
+            Example only, updates as you edit. This exact slot is saved on the order.
+          </span>
+        </p>
+
         {deliveryError && (
           <p className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
             {deliveryError}
           </p>
         )}
-        <button
-          onClick={saveDeliverySlots}
-          className="mt-4 rounded-xl bg-primary px-6 py-3 text-base font-medium text-primary-foreground hover:opacity-90"
-        >
-          {deliverySaved ? "Saved!" : "Save Delivery Timings"}
-        </button>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button
+            onClick={saveDeliverySlots}
+            className="rounded-xl bg-primary px-6 py-3 text-base font-medium text-primary-foreground hover:opacity-90"
+          >
+            {deliverySaved ? "Saved!" : "Save Delivery Timings"}
+          </button>
+          <button
+            onClick={resetDeliveryDefaults}
+            className="rounded-xl border bg-background px-4 py-3 text-base font-medium hover:bg-muted"
+          >
+            Reset to default
+          </button>
+        </div>
       </div>
 
       {/* Login Popup Message */}
