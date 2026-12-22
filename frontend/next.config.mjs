@@ -33,11 +33,23 @@ const nextConfig = {
   // Proxy every /api request to FastAPI. This keeps the Razorpay webhook URL
   // (`/api/razorpay-webhook`) working exactly as it did before and means the
   // browser never needs a CORS preflight.
+  //
+  // /media/* must be proxied too: uploaded product images are stored on disk
+  // and referenced by relative URLs (`/media/product-images/…`, see
+  // `image_url_for` in backend/app/config.py). FastAPI serves them locally
+  // and nginx serves them in production (deploy/nginx.conf intercepts
+  // /media/ before it ever reaches Next.js), but without this rewrite the
+  // Next.js dev/prod server 404s every product image and the cards render
+  // "No Image".
   async rewrites() {
     return [
       {
         source: "/api/:path*",
         destination: `${PROXY_TARGET}/api/:path*`,
+      },
+      {
+        source: "/media/:path*",
+        destination: `${PROXY_TARGET}/media/:path*`,
       },
     ];
   },
